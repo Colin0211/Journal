@@ -96,6 +96,26 @@ declare global {
         tagId: number,
       ): Promise<boolean>
 
+      // 重命名标签
+      renameTag(
+        tagId: number,
+        newName: string,
+      ): Promise<{
+        success: boolean
+        tag?: {
+          id: number
+          name: string
+        }
+        error?: string
+      }>
+
+      // 删除标签
+      deleteTag(
+        tagId: number,
+      ): Promise<{
+        success: boolean
+      }>
+
       // 导出为 Markdown
       exportMarkdown(): Promise<{
         success: boolean

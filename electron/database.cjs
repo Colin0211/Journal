@@ -423,6 +423,82 @@ function removeTagFromJournal(journalId, tagId) {
   return result.changes > 0
 }
 
+// 重命名标签（全局生效，所有日记一起更新）
+function renameTag(tagId, newName) {
+  const db = getDatabase()
+
+  const name = String(newName ?? '').trim()
+
+  if (!name) {
+    return { success: false, error: '标签名不能为空' }
+  }
+
+  const current = db.prepare(`
+    SELECT id, name
+    FROM tags
+    WHERE id = ?
+  `).get(tagId)
+
+  if (!current) {
+    return { success: false, error: '标签不存在' }
+  }
+
+  if (current.name === name) {
+    return { success: true, tag: { id: tagId, name } }
+  }
+
+  const existing = db.prepare(`
+    SELECT id
+    FROM tags
+    WHERE name = ?
+      AND id <> ?
+  `).get(name, tagId)
+
+  if (existing) {
+    return { success: false, error: '已存在同名标签' }
+  }
+
+  db.prepare(`
+    UPDATE tags
+    SET name = ?
+    WHERE id = ?
+  `).run(name, tagId)
+
+  return { success: true, tag: { id: tagId, name } }
+}
+
+// 删除标签（全局，关联关系随外键级联删除）
+function deleteTag(tagId) {
+  const db = getDatabase()
+
+  const result = db.prepare(`
+    DELETE FROM tags
+    WHERE id = ?
+  `).run(tagId)
+
+  return { success: result.changes > 0 }
+}
+
+// 清理没有任何日记使用的标签
+function cleanupUnusedTags() {
+  const db = getDatabase()
+
+  const result = db.prepare(`
+    DELETE FROM tags
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM journal_tags
+      WHERE journal_tags.tag_id = tags.id
+    )
+  `).run()
+
+  if (result.changes > 0) {
+    console.log(`SQLite: 清理了 ${result.changes} 个未使用的标签`)
+  }
+
+  return result.changes
+}
+
 // ================================
 // 数据导出 / 导入
 // ================================
@@ -545,4 +621,7 @@ module.exports = {
   getAllJournalTags,
   addTagToJournal,
   removeTagFromJournal,
+  renameTag,
+  deleteTag,
+  cleanupUnusedTags,
 }

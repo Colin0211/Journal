@@ -19,7 +19,10 @@ const {
   getJournalTags,
   getAllJournalTags,
   addTagToJournal,
-  removeTagFromJournal
+  removeTagFromJournal,
+  renameTag,
+  deleteTag,
+  cleanupUnusedTags
 } = require('./database.cjs')
 
 // Node.js 路径模块
@@ -129,7 +132,14 @@ ipcMain.handle('journal:restore', (_, id) => {
 
 // 永久删除日记
 ipcMain.handle('journal:permanentlyDelete', (_, id) => {
-  return permanentlyDeleteJournal(id)
+  const result = permanentlyDeleteJournal(id)
+
+  // 永久删除后，清理已经没有任何日记使用的标签
+  if (result.success) {
+    cleanupUnusedTags()
+  }
+
+  return result
 })
 
 // 获取所有标签
@@ -155,6 +165,16 @@ ipcMain.handle('journal:addTag', (_, journalId, tagName) => {
 // 从日记中移除标签
 ipcMain.handle('journal:removeTag', (_, journalId, tagId) => {
   return removeTagFromJournal(journalId, tagId)
+})
+
+// 重命名标签
+ipcMain.handle('tag:rename', (_, tagId, newName) => {
+  return renameTag(tagId, newName)
+})
+
+// 删除标签
+ipcMain.handle('tag:delete', (_, tagId) => {
+  return deleteTag(tagId)
 })
 
 // ================================
@@ -376,6 +396,9 @@ app.whenReady().then(() => {
 
   // 自动清理超过 30 天的回收站日记
   cleanupExpiredJournals()
+
+  // 清理没有任何日记使用的标签
+  cleanupUnusedTags()
 
   // 创建窗口
   createWindow()

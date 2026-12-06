@@ -587,6 +587,64 @@ export function useJournal() {
         }
     }
 
+    // 重命名标签（全局生效）
+    const renameTag = async (tagId: number, newName: string) => {
+        try {
+            const result = await window.electronAPI.renameTag(tagId, newName)
+
+            if (!result.success) {
+                return result
+            }
+
+            const finalName = result.tag?.name ?? newName
+
+            // 同步所有日记上的标签名
+            for (const entry of [...entries.value, ...deletedEntries.value]) {
+                const target = entry.tags.find((tag) => tag.id === tagId)
+
+                if (target) {
+                    target.name = finalName
+                }
+            }
+
+            await loadTags()
+
+            return result
+        } catch (error) {
+            console.error('重命名标签失败：', error)
+            return { success: false, error: '重命名失败' }
+        }
+    }
+
+    // 删除标签（全局生效）
+    const deleteTag = async (tagId: number) => {
+        try {
+            const result = await window.electronAPI.deleteTag(tagId)
+
+            if (!result.success) {
+                return result
+            }
+
+            // 从所有日记上移除该标签
+            for (const entry of [...entries.value, ...deletedEntries.value]) {
+                entry.tags = entry.tags.filter((tag) => tag.id !== tagId)
+            }
+
+            await loadTags()
+
+            // 如果当前正在按这个标签过滤，退回标签列表
+            if (selectedTagId.value === tagId) {
+                selectedTagId.value = null
+                selectedId.value = null
+            }
+
+            return result
+        } catch (error) {
+            console.error('删除标签失败：', error)
+            return { success: false, error: '删除失败' }
+        }
+    }
+
     // 更新日记条目
     const updateEntry = async (
         id: number,
@@ -724,5 +782,7 @@ export function useJournal() {
         loadJournalTags,
         addTagToEntry,
         removeTagFromEntry,
+        renameTag,
+        deleteTag,
     }
 }

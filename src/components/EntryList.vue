@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { JournalEntry } from '../composables/useJournal'
 import TagIcon from './TagIcon.vue'
 import TrashIcon from './TrashIcon.vue'
@@ -31,6 +31,8 @@ const emit = defineEmits<{
   newEntry: []
   selectTag: [tagId: number]
   backToTags: []
+  renameTag: [tagId: number, name: string]
+  deleteTag: [tagId: number]
 }>()
 
 const formatListDate = (timestamp: number) => {
@@ -69,6 +71,65 @@ const showTagList = computed(
 const showTaggedEntries = computed(
   () => props.showTagsOnly && props.selectedTagId !== null,
 )
+
+// ===== 标签重命名 / 删除 =====
+
+const renamingTagId = ref<number | null>(null)
+const renameValue = ref('')
+const renameError = ref('')
+const deletingTagId = ref<number | null>(null)
+const renameInputEl = ref<HTMLInputElement | null>(null)
+
+const setRenameInput = (el: unknown) => {
+  renameInputEl.value = (el as HTMLInputElement | null) ?? null
+}
+
+const startRename = (tag: { id: number; name: string }) => {
+  renamingTagId.value = tag.id
+  deletingTagId.value = null
+  renameValue.value = tag.name
+  renameError.value = ''
+
+  nextTick(() => renameInputEl.value?.focus())
+}
+
+const cancelRename = () => {
+  renamingTagId.value = null
+  renameValue.value = ''
+  renameError.value = ''
+}
+
+const commitRename = (tag: { id: number }) => {
+  const name = renameValue.value.trim()
+
+  if (!name) {
+    renameError.value = '标签名不能为空'
+    return
+  }
+
+  if (props.tags.some((item) => item.id !== tag.id && item.name === name)) {
+    renameError.value = '已存在同名标签'
+    return
+  }
+
+  emit('renameTag', tag.id, name)
+  cancelRename()
+}
+
+const startDelete = (tag: { id: number }) => {
+  deletingTagId.value = tag.id
+  renamingTagId.value = null
+  renameError.value = ''
+}
+
+const cancelDelete = () => {
+  deletingTagId.value = null
+}
+
+const commitDelete = (tag: { id: number }) => {
+  emit('deleteTag', tag.id)
+  deletingTagId.value = null
+}
 
 defineExpose({
   searchInput,
@@ -177,12 +238,57 @@ defineExpose({
 
       <!-- 标签列表视图 -->
       <section v-if="showTagList" class="tag-list">
-        <button v-for="tag in props.tags" :key="tag.id" class="tag-card"
-          @click="emit('selectTag', tag.id)">
-          <span class="tag-icon">#</span>
-          <span class="tag-name">{{ tag.name }}</span>
-          <span class="tag-count">{{ tag.count }}</span>
-        </button>
+        <div v-for="tag in props.tags" :key="tag.id" class="tag-card">
+          <!-- 重命名中 -->
+          <template v-if="renamingTagId === tag.id">
+            <input :ref="setRenameInput" v-model="renameValue" class="tag-rename-input" type="text"
+              placeholder="标签名" @keydown.enter="commitRename(tag)" @keydown.esc="cancelRename" />
+
+            <button class="tag-action confirm" title="保存" @click="commitRename(tag)">
+              ✓
+            </button>
+
+            <button class="tag-action" title="取消" @click="cancelRename">
+              ×
+            </button>
+          </template>
+
+          <!-- 删除确认中 -->
+          <template v-else-if="deletingTagId === tag.id">
+            <span class="tag-delete-label">删除「{{ tag.name }}」？</span>
+
+            <button class="tag-action danger" title="确认删除" @click="commitDelete(tag)">
+              删除
+            </button>
+
+            <button class="tag-action" title="取消" @click="cancelDelete">
+              取消
+            </button>
+          </template>
+
+          <!-- 正常显示 -->
+          <template v-else>
+            <button class="tag-card-main" @click="emit('selectTag', tag.id)">
+              <span class="tag-icon">#</span>
+              <span class="tag-name">{{ tag.name }}</span>
+              <span class="tag-count">{{ tag.count }}</span>
+            </button>
+
+            <div class="tag-card-actions">
+              <button class="tag-action" title="重命名标签" @click="startRename(tag)">
+                ✎
+              </button>
+
+              <button class="tag-action danger" title="删除标签" @click="startDelete(tag)">
+                <TrashIcon />
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <div v-if="renameError" class="tag-rename-error">
+          {{ renameError }}
+        </div>
 
         <div v-if="props.tags.length === 0" class="no-results">
           <div class="no-results-icon"><TagIcon /></div>
@@ -524,17 +630,99 @@ defineExpose({
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 11px 12px;
-  border: none;
+  gap: 4px;
+  padding: 2px 6px;
   border-radius: 9px;
+}
+
+.tag-card:hover {
+  background: #f5f5f7;
+}
+
+.tag-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 6px;
+  border: none;
+  border-radius: 7px;
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
 
-.tag-card:hover {
-  background: #f5f5f7;
+.tag-card-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.tag-card:hover .tag-card-actions {
+  opacity: 1;
+}
+
+.tag-action {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #8e8e93;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tag-action:hover {
+  background: #e8e8ed;
+  color: #1d1d1f;
+}
+
+.tag-action.danger:hover {
+  background: #fdecec;
+  color: #c0392b;
+}
+
+.tag-action.confirm:hover {
+  background: #e7f4ea;
+  color: #2f6b3a;
+}
+
+.tag-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #c7c7cc;
+  border-radius: 7px;
+  outline: none;
+  background: #fff;
+  color: #1d1d1f;
+  font-size: 13px;
+}
+
+.tag-delete-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 4px;
+  color: #c0392b;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tag-rename-error {
+  padding: 4px 12px;
+  color: #c0392b;
+  font-size: 11px;
 }
 
 .tag-icon {

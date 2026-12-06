@@ -42,6 +42,8 @@ const {
   loadTags,
   addTagToEntry,
   removeTagFromEntry,
+  renameTag,
+  deleteTag,
 } = useJournal()
 
 const editorRef = ref<InstanceType<typeof Editor> | null>(null)
@@ -155,6 +157,16 @@ const handleImported = async () => {
   await loadTags()
 }
 
+// 重命名标签
+const handleRenameTag = async (tagId: number, name: string) => {
+  await renameTag(tagId, name)
+}
+
+// 删除标签
+const handleDeleteTag = async (tagId: number) => {
+  await deleteTag(tagId)
+}
+
 // 处理键盘快捷键
 useKeyboardShortcuts({
   onNewEntry: newEntry,
@@ -199,7 +211,8 @@ onMounted(async () => {
       :filtered-entries="filteredEntries" :deleted-entries="deletedEntries" :show-deleted-only="showDeletedOnly"
       :show-favorites-only="showFavoritesOnly" :show-tags-only="showTagsOnly" :tags="tagsWithCount"
       :selected-tag-id="selectedTagId" :selected-tag-name="selectedTag?.name ?? null" @update:search-text="searchText = $event"
-      @select-entry="selectEntry" @new-entry="newEntry" @select-tag="selectTag" @back-to-tags="backToTags" />
+      @select-entry="selectEntry" @new-entry="newEntry" @select-tag="selectTag" @back-to-tags="backToTags"
+      @rename-tag="handleRenameTag" @delete-tag="handleDeleteTag" />
 
     <!-- 编辑器 -->
     <Editor ref="editorRef" :entry="selectedEntry" :is-deleted="showDeletedOnly" :is-favorites="showFavoritesOnly"

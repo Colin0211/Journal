@@ -78,6 +78,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     )
   },
 
+  // 重命名标签
+  renameTag: (tagId, newName) => {
+    return ipcRenderer.invoke('tag:rename', tagId, newName)
+  },
+
+  // 删除标签
+  deleteTag: (tagId) => {
+    return ipcRenderer.invoke('tag:delete', tagId)
+  },
+
   // 导出为 Markdown
   exportMarkdown: () => {
     return ipcRenderer.invoke('data:exportMarkdown')
