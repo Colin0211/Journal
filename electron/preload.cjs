@@ -88,6 +88,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return ipcRenderer.invoke('tag:delete', tagId)
   },
 
+  // ===== 分类 =====
+
+  listCategories: () => {
+    return ipcRenderer.invoke('category:list')
+  },
+
+  createCategory: (name) => {
+    return ipcRenderer.invoke('category:create', name)
+  },
+
+  renameCategory: (id, name) => {
+    return ipcRenderer.invoke('category:rename', id, name)
+  },
+
+  deleteCategory: (id) => {
+    return ipcRenderer.invoke('category:delete', id)
+  },
+
+  setJournalCategory: (journalId, categoryId) => {
+    return ipcRenderer.invoke(
+      'journal:setCategory',
+      journalId,
+      categoryId,
+    )
+  },
+
   // 导出为 Markdown
   exportMarkdown: () => {
     return ipcRenderer.invoke('data:exportMarkdown')

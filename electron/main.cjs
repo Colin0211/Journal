@@ -22,7 +22,12 @@ const {
   removeTagFromJournal,
   renameTag,
   deleteTag,
-  cleanupUnusedTags
+  cleanupUnusedTags,
+  getAllCategories,
+  createCategory,
+  renameCategory,
+  deleteCategory,
+  setJournalCategory
 } = require('./database.cjs')
 
 // Node.js 路径模块
@@ -181,6 +186,28 @@ ipcMain.handle('tag:rename', (_, tagId, newName) => {
 // 删除标签
 ipcMain.handle('tag:delete', (_, tagId) => {
   return deleteTag(tagId)
+})
+
+// ===== 分类 =====
+
+ipcMain.handle('category:list', () => {
+  return getAllCategories()
+})
+
+ipcMain.handle('category:create', (_, name) => {
+  return createCategory(name)
+})
+
+ipcMain.handle('category:rename', (_, id, name) => {
+  return renameCategory(id, name)
+})
+
+ipcMain.handle('category:delete', (_, id) => {
+  return deleteCategory(id)
+})
+
+ipcMain.handle('journal:setCategory', (_, journalId, categoryId) => {
+  return setJournalCategory(journalId, categoryId)
 })
 
 // ================================

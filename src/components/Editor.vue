@@ -1,18 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import type { JournalEntry, Tag } from '../composables/useJournal'
-import TagIcon from './TagIcon.vue'
+import { computed, ref, watch } from 'vue'
+import type { Category, JournalEntry } from '../composables/useJournal'
 import TrashIcon from './TrashIcon.vue'
 
 const props = defineProps<{
   entry: JournalEntry | null
   isFavorites: boolean
   isDeleted: boolean
-  isTags: boolean
   isSearching: boolean
   isEditing: boolean
   saveStatus: 'saved' | 'saving' | 'error'
-  allTags: Tag[]
+  categories: Category[]
 }>()
 
 const emit = defineEmits<{
@@ -24,8 +22,7 @@ const emit = defineEmits<{
   newEntry: []
   toggleEdit: []
   back: []
-  addTag: [name: string]
-  removeTag: [tagId: number]
+  setCategory: [categoryId: number | null]
 }>()
 
 // 保存状态文案
@@ -47,14 +44,27 @@ const isReadonly = computed(() => props.isDeleted || !props.isEditing)
 // 标题输入框
 const titleInput = ref<HTMLInputElement | null>(null)
 
-// 标签面板是否展开
-const showTagPanel = ref(false)
+// 分类菜单
+const showCategoryMenu = ref(false)
 
-// 标签输入框
-const tagInput = ref<HTMLInputElement | null>(null)
+const currentCategoryName = computed(() => {
+  const id = props.entry?.categoryId
 
-// 新增标签名
-const newTagName = ref('')
+  if (id === null || id === undefined) {
+    return '未分类'
+  }
+
+  return props.categories.find((item) => item.id === id)?.name ?? '未分类'
+})
+
+const toggleCategoryMenu = () => {
+  showCategoryMenu.value = !showCategoryMenu.value
+}
+
+const chooseCategory = (categoryId: number | null) => {
+  showCategoryMenu.value = false
+  emit('setCategory', categoryId)
+}
 
 // 暴露给 App.vue 调用
 const focusTitle = () => {
@@ -65,47 +75,11 @@ defineExpose({
   focusTitle,
 })
 
-// 切换标签面板
-const toggleTagPanel = () => {
-  showTagPanel.value = !showTagPanel.value
-
-  if (showTagPanel.value) {
-    nextTick(() => tagInput.value?.focus())
-  }
-}
-
-// 提交新增标签
-const submitTag = () => {
-  const name = newTagName.value.trim()
-
-  if (!name) {
-    return
-  }
-
-  emit('addTag', name)
-  newTagName.value = ''
-  showTagPanel.value = false
-}
-
-// 判断某个标签是否已在当前日记上
-const isTagOnEntry = (tagId: number) => {
-  return props.entry?.tags.some((tag) => tag.id === tagId) ?? false
-}
-
-// 快捷切换标签：已添加则移除，未添加则添加
-const toggleTag = (tag: Tag) => {
-  if (isTagOnEntry(tag.id)) {
-    emit('removeTag', tag.id)
-  } else {
-    emit('addTag', tag.name)
-  }
-}
-
-// 切换日记时关闭标签面板
+// 切换日记时关闭分类菜单
 watch(
   () => props.entry?.id,
   () => {
-    showTagPanel.value = false
+    showCategoryMenu.value = false
   },
 )
 
@@ -172,15 +146,18 @@ const formatDeleteDate = (timestamp: number | null) => {
         </div>
 
         <div class="editor-actions">
+          <button v-if="!props.isDeleted" class="category-btn" :class="{ open: showCategoryMenu }"
+            :title="`分类：${currentCategoryName}`" @click="toggleCategoryMenu">
+            <span class="category-dot"></span>
+            <span class="category-name">{{ currentCategoryName }}</span>
+            <span class="category-caret">▾</span>
+          </button>
+
           <div class="action-pill">
             <template v-if="!props.isDeleted">
               <button class="action-btn" :class="{ on: props.entry.favorite }" title="收藏"
                 @click="emit('toggleFavorite')">
                 {{ props.entry.favorite ? '★' : '☆' }}
-              </button>
-
-              <button class="action-btn" :class="{ on: showTagPanel }" title="标签" @click="toggleTagPanel">
-                <TagIcon />
               </button>
 
               <button class="action-btn danger" title="删除" @click="emit('delete')">
@@ -206,58 +183,25 @@ const formatDeleteDate = (timestamp: number | null) => {
           </button>
         </div>
 
-        <!-- 标签面板 -->
-        <div v-if="showTagPanel && !props.isDeleted" class="tag-panel">
-          <div class="tag-panel-header">标签</div>
+        <!-- 分类下拉 -->
+        <div v-if="showCategoryMenu && !props.isDeleted" class="category-menu">
+          <button class="category-option" :class="{ active: !props.entry.categoryId }"
+            @click="chooseCategory(null)">
+            未分类
+          </button>
 
-          <div class="tags-list">
-            <span v-for="tag in props.entry.tags" :key="tag.id" class="tag-chip">
-              #{{ tag.name }}
-              <button class="tag-remove" title="移除标签" @click="emit('removeTag', tag.id)">
-                ×
-              </button>
-            </span>
+          <button v-for="item in props.categories" :key="item.id" class="category-option"
+            :class="{ active: props.entry.categoryId === item.id }" @click="chooseCategory(item.id)">
+            {{ item.name }}
+          </button>
 
-            <span v-if="props.entry.tags.length === 0" class="tags-empty">
-              暂无标签
-            </span>
-          </div>
-
-          <div class="tag-input-row">
-            <input ref="tagInput" v-model="newTagName" class="tag-input" type="text" placeholder="输入标签名"
-              @keydown.enter="submitTag" @keydown.esc="showTagPanel = false" />
-
-            <button class="tag-add-button" title="添加标签" @click="submitTag">
-              添加
-            </button>
-          </div>
-
-          <!-- 已有标签快捷选择 -->
-          <div class="tag-suggestions">
-            <div class="tag-panel-subheader">已有标签，点击快捷选择</div>
-
-            <div class="tags-list">
-              <button v-for="tag in props.allTags" :key="tag.id" class="tag-chip tag-chip-clickable"
-                :class="{ selected: isTagOnEntry(tag.id) }" @click="toggleTag(tag)">
-                #{{ tag.name }}
-              </button>
-
-              <span v-if="props.allTags.length === 0" class="tags-empty">
-                暂无已有标签
-              </span>
-            </div>
+          <div v-if="props.categories.length === 0" class="category-empty">
+            还没有分类，可在左侧新建
           </div>
         </div>
       </header>
 
       <article class="editor-document" :class="{ 'view-mode': !props.isEditing && !props.isDeleted }">
-        <!-- 文档中的标签（只读展示） -->
-        <div v-if="!props.isDeleted && props.entry.tags.length" class="document-tags">
-          <span v-for="tag in props.entry.tags" :key="tag.id" class="doc-tag">
-            #{{ tag.name }}
-          </span>
-        </div>
-
         <div v-if="props.isDeleted" class="deleted-notice">
           此日记已移至最近删除，将于
           {{ formatDeleteDate(props.entry.deletedAt) }}
@@ -319,19 +263,6 @@ const formatDeleteDate = (timestamp: number | null) => {
           收藏你喜欢的日记，
           <br />
           它们会显示在这里。
-        </p>
-      </template>
-
-      <!-- 标签视图空状态 -->
-      <template v-else-if="props.isTags">
-        <div class="empty-editor-icon"><TagIcon /></div>
-
-        <h2>标签</h2>
-
-        <p>
-          在左侧选择一个标签，
-          <br />
-          查看属于它的日记。
         </p>
       </template>
 
@@ -524,6 +455,94 @@ const formatDeleteDate = (timestamp: number | null) => {
 .done-btn.editing {
   background: #2f8a52;
   box-shadow: 0 3px 10px rgba(47, 138, 82, 0.3);
+}
+
+/* ===== 分类选择 ===== */
+.category-btn {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  padding: 0 11px;
+  border: 1px solid #eeecf4;
+  border-radius: 15px;
+  background: #fff;
+  color: #4a4658;
+  font-size: 11.5px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(28, 24, 51, 0.05);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.category-btn:hover,
+.category-btn.open {
+  background: #f7f5fd;
+  border-color: #ddd5f8;
+}
+
+.category-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #8d7bf7;
+}
+
+.category-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.category-caret {
+  color: #a9a4b8;
+  font-size: 9px;
+}
+
+.category-menu {
+  position: absolute;
+  top: 56px;
+  right: 26px;
+  z-index: 20;
+  width: 190px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #efedf6;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(28, 24, 51, 0.16);
+}
+
+.category-option {
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #4a4658;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.category-option:hover {
+  background: #f4f2fb;
+}
+
+.category-option.active {
+  background: #ede9fb;
+  color: #5f4ddc;
+  font-weight: 600;
+}
+
+.category-empty {
+  padding: 8px 10px;
+  color: #b3aec4;
+  font-size: 10.5px;
+  line-height: 1.5;
 }
 
 /* ===== 标签面板 ===== */

@@ -29,23 +29,19 @@ const {
   filteredEntries,
   showFavoritesOnly,
   showDeletedOnly,
-  showTagsOnly,
   saveStatus,
-  todayEntries,
-  yesterdayEntries,
-  olderEntries,
 
-  tags,
-  selectedTagId,
-  selectedTag,
-  tagsWithCount,
+  categories,
+  selectedCategoryId,
+  selectedCategory,
+  categoriesWithCount,
   journalStats,
 
-  loadTags,
-  addTagToEntry,
-  removeTagFromEntry,
-  renameTag,
-  deleteTag,
+  loadCategories,
+  createCategory,
+  renameCategory,
+  deleteCategory,
+  setEntryCategory,
   isEditing,
   startEditing,
   toggleEditing,
@@ -107,16 +103,12 @@ const handleFilterChange = async (
 ) => {
   showFavoritesOnly.value = type === 'favorites'
   showDeletedOnly.value = type === 'deleted'
-  showTagsOnly.value = false
-  selectedTagId.value = null
+  selectedCategoryId.value = null
   view.value = 'list'
 
   // 回收站没有搜索框，清空搜索避免"看不见的过滤"
   if (type === 'deleted') {
     searchText.value = ''
-  }
-
-  if (type === 'deleted') {
     await loadDeletedEntries()
 
     selectedId.value = deletedEntries.value[0]?.id ?? null
@@ -133,54 +125,45 @@ const handleFilterChange = async (
   selectedId.value = entries.value[0]?.id ?? null
 }
 
-// 选中某个标签，过滤出该标签下的日记
-const selectTag = (tagId: number) => {
+// 选中某个分类，只显示该分类下的日记
+const selectCategory = (categoryId: number) => {
   showFavoritesOnly.value = false
   showDeletedOnly.value = false
-  showTagsOnly.value = true
   searchText.value = ''
-  selectedTagId.value = tagId
+  selectedCategoryId.value = categoryId
   view.value = 'list'
 
   selectedId.value = filteredEntries.value[0]?.id ?? null
 }
 
-// 给当前日记添加标签
-const handleAddTag = async (name: string) => {
+// 设置当前日记所属分类
+const handleSetCategory = async (categoryId: number | null) => {
   const entry = selectedEntry.value
 
   if (!entry) {
     return
   }
 
-  await addTagToEntry(entry.id, name)
+  await setEntryCategory(entry.id, categoryId)
 }
 
-// 从当前日记移除标签
-const handleRemoveTag = async (tagId: number) => {
-  const entry = selectedEntry.value
+// 新建 / 重命名 / 删除分类
+const handleCreateCategory = async (name: string) => {
+  await createCategory(name)
+}
 
-  if (!entry) {
-    return
-  }
+const handleRenameCategory = async (id: number, name: string) => {
+  await renameCategory(id, name)
+}
 
-  await removeTagFromEntry(entry.id, tagId)
+const handleDeleteCategory = async (id: number) => {
+  await deleteCategory(id)
 }
 
 // 导入备份后重新加载数据
 const handleImported = async () => {
   await loadEntries()
-  await loadTags()
-}
-
-// 重命名标签
-const handleRenameTag = async (tagId: number, name: string) => {
-  await renameTag(tagId, name)
-}
-
-// 删除标签
-const handleDeleteTag = async (tagId: number) => {
-  await deleteTag(tagId)
+  await loadCategories()
 }
 
 // 删除当前日记后回到列表
@@ -229,34 +212,34 @@ useKeyboardShortcuts({
 //加载SQLite数据库
 onMounted(async () => {
   await loadEntries()
-  await loadTags()
+  await loadCategories()
 })
 </script>
 
 <template>
   <div class="journal-app">
 
-    <!-- 左栏：侧边栏（统计 + 分类 + 标签） -->
+    <!-- 左栏：侧边栏（统计 + 日记 + 分类） -->
     <Sidebar :entry-count="entries.length" :show-favorites-only="showFavoritesOnly" :show-deleted-only="showDeletedOnly"
-      :selected-tag-id="selectedTagId" :stats="journalStats" :tags="tagsWithCount" @new-entry="newEntry"
-      @filter-change="handleFilterChange" @select-tag="selectTag" @rename-tag="handleRenameTag"
-      @delete-tag="handleDeleteTag" @open-settings="showSettings = true" />
+      :selected-category-id="selectedCategoryId" :stats="journalStats" :categories="categoriesWithCount"
+      @new-entry="newEntry" @filter-change="handleFilterChange" @select-category="selectCategory"
+      @create-category="handleCreateCategory" @rename-category="handleRenameCategory"
+      @delete-category="handleDeleteCategory" @open-settings="showSettings = true" />
 
     <!-- 右栏：气泡列表 -->
     <EntryList v-if="view === 'list'" ref="entryListRef" :entries="entries" :selected-id="selectedId"
-      :search-text="searchText" :today-entries="todayEntries" :yesterday-entries="yesterdayEntries"
-      :older-entries="olderEntries" :filtered-entries="filteredEntries" :deleted-entries="deletedEntries"
-      :show-deleted-only="showDeletedOnly" :show-favorites-only="showFavoritesOnly" :selected-tag-id="selectedTagId"
-      :selected-tag-name="selectedTag?.name ?? null" @update:search-text="searchText = $event"
-      @select-entry="selectEntry" @new-entry="newEntry" />
+      :search-text="searchText" :filtered-entries="filteredEntries" :deleted-entries="deletedEntries"
+      :show-deleted-only="showDeletedOnly" :show-favorites-only="showFavoritesOnly"
+      :selected-category-id="selectedCategoryId" :selected-category-name="selectedCategory?.name ?? null"
+      @update:search-text="searchText = $event" @select-entry="selectEntry" @new-entry="newEntry" />
 
     <!-- 右栏：单篇详情 / 编辑器 -->
     <Editor v-else ref="editorRef" :entry="selectedEntry" :is-deleted="showDeletedOnly"
-      :is-favorites="showFavoritesOnly" :is-tags="showTagsOnly" :is-searching="searchText.trim().length > 0"
-      :save-status="saveStatus" :is-editing="isEditing" :all-tags="tags" @back="backToList"
-      @toggle-favorite="toggleFavorite" @delete="handleDeleteCurrent" @restore="handleRestore"
-      @toggle-edit="toggleEditing" @permanently-delete="handlePermanentDelete" @content-change="handleContentChange"
-      @new-entry="newEntry" @add-tag="handleAddTag" @remove-tag="handleRemoveTag" />
+      :is-favorites="showFavoritesOnly" :is-searching="searchText.trim().length > 0" :save-status="saveStatus"
+      :is-editing="isEditing" :categories="categories" @back="backToList" @toggle-favorite="toggleFavorite"
+      @delete="handleDeleteCurrent" @restore="handleRestore" @toggle-edit="toggleEditing"
+      @permanently-delete="handlePermanentDelete" @content-change="handleContentChange" @new-entry="newEntry"
+      @set-category="handleSetCategory" />
 
     <!-- 数据与备份面板 -->
     <DataPanel v-if="showSettings" @close="showSettings = false" @imported="handleImported" />

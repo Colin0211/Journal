@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 
-export interface Tag {
+export interface Category {
     id: number
     name: string
 }
@@ -13,7 +13,7 @@ export interface JournalEntry {
     updatedAt: number
     favorite: boolean
     deletedAt: number | null
-    tags: Tag[]
+    categoryId: number | null
 }
 
 export function useJournal() {
@@ -24,11 +24,10 @@ export function useJournal() {
     const searchText = ref('')
     const showFavoritesOnly = ref(false)
     const showDeletedOnly = ref(false)
-    const showTagsOnly = ref(false)
 
-    // 标签相关状态
-    const tags = ref<Tag[]>([])
-    const selectedTagId = ref<number | null>(null)
+    // 分类相关状态
+    const categories = ref<Category[]>([])
+    const selectedCategoryId = ref<number | null>(null)
 
     // 保存状态：saving 保存中 / saved 已保存 / error 保存失败
     const saveStatus = ref<'saved' | 'saving' | 'error'>('saved')
@@ -71,11 +70,6 @@ export function useJournal() {
     const filteredEntries = computed(() => {
         const keyword = searchText.value.trim().toLowerCase()
 
-        // 支持用 #标签 的形式搜索标签
-        const tagKeyword = keyword.startsWith('#')
-            ? keyword.slice(1)
-            : keyword
-
         let result = [...entries.value].sort(
             (a, b) => b.updatedAt - a.updatedAt,
         )
@@ -85,14 +79,14 @@ export function useJournal() {
             result = result.filter((entry) => entry.favorite)
         }
 
-        // 只显示包含选中标签的日记
-        if (selectedTagId.value !== null) {
-            result = result.filter((entry) =>
-                entry.tags.some((tag) => tag.id === selectedTagId.value),
+        // 只显示选中分类下的日记
+        if (selectedCategoryId.value !== null) {
+            result = result.filter(
+                (entry) => entry.categoryId === selectedCategoryId.value,
             )
         }
 
-        // 搜索：标题、正文、标签
+        // 搜索：标题、正文
         if (!keyword) {
             return result
         }
@@ -100,10 +94,7 @@ export function useJournal() {
         return result.filter((entry) => {
             return (
                 entry.title.toLowerCase().includes(keyword) ||
-                entry.content.toLowerCase().includes(keyword) ||
-                entry.tags.some((tag) =>
-                    tag.name.toLowerCase().includes(tagKeyword),
-                )
+                entry.content.toLowerCase().includes(keyword)
             )
         })
     })
@@ -117,17 +108,11 @@ export function useJournal() {
             searchText,
             showFavoritesOnly,
             showDeletedOnly,
-            showTagsOnly,
-            selectedTagId,
+            selectedCategoryId,
         ],
         () => {
             // 回收站使用独立列表
             if (showDeletedOnly.value) {
-                return
-            }
-
-            // 标签列表视图（未选中具体标签）刻意不选中任何日记
-            if (showTagsOnly.value && selectedTagId.value === null) {
                 return
             }
 
@@ -167,19 +152,22 @@ export function useJournal() {
     })
 
     // 当前选中的标签
-    const selectedTag = computed(() => {
+    // 当前选中的分类
+    const selectedCategory = computed(() => {
         return (
-            tags.value.find((tag) => tag.id === selectedTagId.value) ?? null
+            categories.value.find(
+                (item) => item.id === selectedCategoryId.value,
+            ) ?? null
         )
     })
 
-    // 所有标签及其对应的日记数量
-    const tagsWithCount = computed(() => {
-        return tags.value.map((tag) => ({
-            id: tag.id,
-            name: tag.name,
-            count: entries.value.filter((entry) =>
-                entry.tags.some((t) => t.id === tag.id),
+    // 所有分类及其对应的日记数量
+    const categoriesWithCount = computed(() => {
+        return categories.value.map((item) => ({
+            id: item.id,
+            name: item.name,
+            count: entries.value.filter(
+                (entry) => entry.categoryId === item.id,
             ).length,
         }))
     })
@@ -245,6 +233,7 @@ export function useJournal() {
         updated_at: string
         favorite: number
         deleted_at: string | null
+        category_id?: number | null
     }): JournalEntry => {
         return {
             id: journal.id,
@@ -256,7 +245,7 @@ export function useJournal() {
             deletedAt: journal.deleted_at
                 ? new Date(journal.deleted_at).getTime()
                 : null,
-            tags: [],
+            categoryId: journal.category_id ?? null,
         }
     }
 
@@ -265,31 +254,7 @@ export function useJournal() {
         try {
             const journals = await window.electronAPI.listJournals()
 
-            // 一次性加载所有日记与标签的关联关系；
-            // 单独隔离，避免标签查询失败导致整个日记列表加载失败
-            let relations: {
-                journal_id: number
-                tag_id: number
-                name: string
-            }[] = []
-
-            try {
-                relations = await window.electronAPI.listAllJournalTags()
-            } catch (error) {
-                console.warn('加载标签关联失败（可能是主进程未重启）：', error)
-            }
-
-            const tagMap = new Map<number, Tag[]>()
-            for (const row of relations) {
-                const list = tagMap.get(row.journal_id) ?? []
-                list.push({ id: row.tag_id, name: row.name })
-                tagMap.set(row.journal_id, list)
-            }
-
-            entries.value = journals.map((journal) => ({
-                ...convertJournal(journal),
-                tags: tagMap.get(journal.id) ?? [],
-            }))
+            entries.value = journals.map(convertJournal)
 
             selectedId.value = entries.value[0]?.id ?? null
             saveStatus.value = 'saved'
@@ -312,21 +277,27 @@ export function useJournal() {
         }
     }
 
-    // 加载所有标签
-    const loadTags = async () => {
+    // 加载所有分类
+    const loadCategories = async () => {
         try {
-            tags.value = await window.electronAPI.getAllTags()
+            categories.value = await window.electronAPI.listCategories()
         } catch (error) {
-            console.error('加载标签失败：', error)
+            console.error('加载分类失败：', error)
         }
     }
 
-    // 创建新的日记条目
+    // 创建新的日记条目（若当前选中了分类，则自动归入该分类）
     const createEntry = async (): Promise<JournalEntry> => {
         const journal = await window.electronAPI.createJournal({
             title: '',
             content: '',
         })
+
+        const categoryId = selectedCategoryId.value
+
+        if (categoryId !== null) {
+            await window.electronAPI.setJournalCategory(journal.id, categoryId)
+        }
 
         return {
             id: journal.id,
@@ -336,7 +307,7 @@ export function useJournal() {
             updatedAt: new Date(journal.updated_at).getTime(),
             favorite: Boolean(journal.favorite),
             deletedAt: null,
-            tags: [],
+            categoryId,
         }
     }
 
@@ -348,10 +319,11 @@ export function useJournal() {
             return
         }
 
-        // 过滤视图（收藏或标签过滤）下，记录当前日记在过滤结果中的位置
+        // 过滤视图（收藏或分类过滤）下，记录当前日记在过滤结果中的位置
         const currentId = current.id
 
-        const isFilteredView = showFavoritesOnly.value || showTagsOnly.value
+        const isFilteredView =
+            showFavoritesOnly.value || selectedCategoryId.value !== null
 
         const filteredIndex = isFilteredView
             ? filteredEntries.value.findIndex(
@@ -553,132 +525,97 @@ export function useJournal() {
         }
     }
 
-    // 给日记添加标签
-    const addTagToEntry = async (journalId: number, tagName: string) => {
+    // ===== 分类操作 =====
+
+    // 新建分类
+    const createCategory = async (name: string) => {
         try {
-            const tag = await window.electronAPI.addTagToJournal(
-                journalId,
-                tagName,
-            )
+            const result = await window.electronAPI.createCategory(name)
 
-            if (!tag) {
-                return false
+            if (result.success) {
+                await loadCategories()
             }
-
-            // 本地直接更新当前日记的标签，确保 UI 立即刷新
-            const entry =
-                entries.value.find((e) => e.id === journalId) ??
-                deletedEntries.value.find((e) => e.id === journalId)
-
-            if (entry && !entry.tags.some((t) => t.id === tag.id)) {
-                entry.tags = [...entry.tags, tag]
-            }
-
-            // 刷新标签全列表（可能新建了标签）
-            await loadTags()
-
-            return true
-        } catch (error) {
-            console.error('添加标签失败：', error)
-            return false
-        }
-    }
-
-    // 从日记中移除标签
-    const removeTagFromEntry = async (journalId: number, tagId: number) => {
-        try {
-            const ok = await window.electronAPI.removeTagFromJournal(
-                journalId,
-                tagId,
-            )
-
-            if (!ok) {
-                return false
-            }
-
-            // 本地直接移除当前日记的标签，确保 UI 立即刷新
-            const entry =
-                entries.value.find((e) => e.id === journalId) ??
-                deletedEntries.value.find((e) => e.id === journalId)
-
-            if (entry) {
-                entry.tags = entry.tags.filter((t) => t.id !== tagId)
-            }
-
-            // 刷新标签全列表（无日记使用的标签会被后端删除）
-            await loadTags()
-
-            // 如果被移除的标签已经没有任何日记使用，标签会被删除，
-            // 此时清除当前选中状态
-            const stillExists = tags.value.some((tag) => tag.id === tagId)
-
-            if (selectedTagId.value === tagId && !stillExists) {
-                selectedTagId.value = null
-            }
-
-            return true
-        } catch (error) {
-            console.error('移除标签失败：', error)
-            return false
-        }
-    }
-
-    // 重命名标签（全局生效）
-    const renameTag = async (tagId: number, newName: string) => {
-        try {
-            const result = await window.electronAPI.renameTag(tagId, newName)
-
-            if (!result.success) {
-                return result
-            }
-
-            const finalName = result.tag?.name ?? newName
-
-            // 同步所有日记上的标签名
-            for (const entry of [...entries.value, ...deletedEntries.value]) {
-                const target = entry.tags.find((tag) => tag.id === tagId)
-
-                if (target) {
-                    target.name = finalName
-                }
-            }
-
-            await loadTags()
 
             return result
         } catch (error) {
-            console.error('重命名标签失败：', error)
+            console.error('新建分类失败：', error)
+            return { success: false, error: '新建分类失败' }
+        }
+    }
+
+    // 重命名分类
+    const renameCategory = async (id: number, name: string) => {
+        try {
+            const result = await window.electronAPI.renameCategory(id, name)
+
+            if (result.success) {
+                await loadCategories()
+            }
+
+            return result
+        } catch (error) {
+            console.error('重命名分类失败：', error)
             return { success: false, error: '重命名失败' }
         }
     }
 
-    // 删除标签（全局生效）
-    const deleteTag = async (tagId: number) => {
+    // 删除分类（日记保留，只清除归属）
+    const deleteCategory = async (id: number) => {
         try {
-            const result = await window.electronAPI.deleteTag(tagId)
+            const result = await window.electronAPI.deleteCategory(id)
 
             if (!result.success) {
                 return result
             }
 
-            // 从所有日记上移除该标签
             for (const entry of [...entries.value, ...deletedEntries.value]) {
-                entry.tags = entry.tags.filter((tag) => tag.id !== tagId)
+                if (entry.categoryId === id) {
+                    entry.categoryId = null
+                }
             }
 
-            await loadTags()
+            await loadCategories()
 
-            // 如果当前正在按这个标签过滤，退回全部日记
-            if (selectedTagId.value === tagId) {
-                selectedTagId.value = null
-                showTagsOnly.value = false
+            // 如果正在按这个分类过滤，退回所有日记
+            if (selectedCategoryId.value === id) {
+                selectedCategoryId.value = null
                 selectedId.value = null
             }
 
             return result
         } catch (error) {
-            console.error('删除标签失败：', error)
-            return { success: false, error: '删除失败' }
+            console.error('删除分类失败：', error)
+            return { success: false }
+        }
+    }
+
+    // 设置某篇日记的分类
+    const setEntryCategory = async (
+        journalId: number,
+        categoryId: number | null,
+    ) => {
+        try {
+            const result = await window.electronAPI.setJournalCategory(
+                journalId,
+                categoryId,
+            )
+
+            if (!result.success) {
+                return result
+            }
+
+            const entry =
+                entries.value.find((item) => item.id === journalId) ??
+                deletedEntries.value.find((item) => item.id === journalId)
+
+            if (entry) {
+                entry.categoryId = categoryId
+            }
+
+            return result
+        } catch (error) {
+            console.error('设置分类失败：', error)
+            return { success: false }
         }
     }
 
@@ -838,17 +775,16 @@ export function useJournal() {
         filteredEntries,
         showFavoritesOnly,
         showDeletedOnly,
-        showTagsOnly,
         saveStatus,
         isEditing,
         todayEntries,
         yesterdayEntries,
         olderEntries,
 
-        tags,
-        selectedTagId,
-        selectedTag,
-        tagsWithCount,
+        categories,
+        selectedCategoryId,
+        selectedCategory,
+        categoriesWithCount,
         journalStats,
 
         loadEntries,
@@ -864,10 +800,10 @@ export function useJournal() {
         stopEditing,
         toggleEditing,
         toggleFavorite,
-        loadTags,
-        addTagToEntry,
-        removeTagFromEntry,
-        renameTag,
-        deleteTag,
+        loadCategories,
+        createCategory,
+        renameCategory,
+        deleteCategory,
+        setEntryCategory,
     }
 }

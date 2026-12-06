@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { JournalEntry } from '../composables/useJournal'
-import TagIcon from './TagIcon.vue'
 import TrashIcon from './TrashIcon.vue'
 
 const props = defineProps<{
@@ -9,14 +8,11 @@ const props = defineProps<{
   deletedEntries: JournalEntry[]
   selectedId: number | null
   searchText: string
-  todayEntries: JournalEntry[]
-  yesterdayEntries: JournalEntry[]
-  olderEntries: JournalEntry[]
   filteredEntries: JournalEntry[]
   showFavoritesOnly: boolean
   showDeletedOnly: boolean
-  selectedTagId: number | null
-  selectedTagName: string | null
+  selectedCategoryId: number | null
+  selectedCategoryName: string | null
 }>()
 
 const emit = defineEmits<{
@@ -29,6 +25,15 @@ const searchInput = ref<HTMLInputElement | null>(null)
 
 const formatListDate = (timestamp: number) => {
   return new Date(timestamp).toLocaleDateString('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+  })
+}
+
+// 完整日期：2026年3月28日
+const formatFullDate = (timestamp: number) => {
+  return new Date(timestamp).toLocaleDateString('zh-CN', {
+    year: 'numeric',
     month: 'long',
     day: 'numeric',
   })
@@ -63,8 +68,8 @@ const pageTitle = computed(() => {
     return '最近删除'
   }
 
-  if (props.selectedTagId !== null) {
-    return props.selectedTagName ? `#${props.selectedTagName}` : '标签'
+  if (props.selectedCategoryId !== null) {
+    return props.selectedCategoryName ?? '分类'
   }
 
   if (props.showFavoritesOnly) {
@@ -79,7 +84,7 @@ const pageCount = computed(() => {
     return `${props.deletedEntries.length} 篇日记`
   }
 
-  if (props.selectedTagId !== null) {
+  if (props.selectedCategoryId !== null) {
     return `${props.filteredEntries.length} 篇日记`
   }
 
@@ -88,6 +93,14 @@ const pageCount = computed(() => {
   }
 
   return `${props.entries.length} 篇日记`
+})
+
+const isEmpty = computed(() => {
+  if (props.showDeletedOnly) {
+    return props.deletedEntries.length === 0
+  }
+
+  return props.filteredEntries.length === 0
 })
 
 defineExpose({
@@ -117,7 +130,7 @@ defineExpose({
           </svg>
         </span>
 
-        <input ref="searchInput" :value="searchText" type="text" placeholder="搜索标题、正文、标签"
+        <input ref="searchInput" :value="searchText" type="text" placeholder="搜索标题、正文"
           @input="emit('update:searchText', ($event.target as HTMLInputElement).value)" />
 
         <kbd v-if="!searchText">Ctrl K</kbd>
@@ -131,7 +144,7 @@ defineExpose({
     <div class="main-scroll">
       <!-- 最近删除 -->
       <section v-if="props.showDeletedOnly" class="bubble-grid">
-        <button v-for="entry in props.deletedEntries" :key="entry.id" class="bubble deleted"
+        <button v-for="entry in props.deletedEntries" :key="entry.id" class="bubble"
           :class="{ selected: props.selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
           <div class="bubble-top">
             <span class="bubble-date">移除于 {{ formatDeletedDate(entry.deletedAt) }}</span>
@@ -149,98 +162,48 @@ defineExpose({
             {{ previewOf(entry) }}
           </div>
         </button>
-
-        <div v-if="props.deletedEntries.length === 0" class="no-results">
-          <div class="no-results-icon"><TrashIcon /></div>
-          <div>回收站为空</div>
-          <small>删除的日记会在 30 天后自动永久删除</small>
-        </div>
       </section>
 
-      <!-- 今天 -->
+      <!-- 日记列表（按更新时间倒序，直接显示具体日期） -->
       <template v-if="!props.showDeletedOnly">
-        <section v-if="todayEntries.length" class="bubble-group">
-          <div class="group-title">今天</div>
+        <div class="bubble-grid">
+          <button v-for="entry in props.filteredEntries" :key="entry.id" class="bubble"
+            :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
+            <div class="bubble-top">
+              <span class="bubble-date">{{ formatFullDate(entry.updatedAt) }}</span>
+              <span v-if="entry.favorite" class="bubble-star">★</span>
+            </div>
 
-          <div class="bubble-grid">
-            <button v-for="entry in todayEntries" :key="entry.id" class="bubble"
-              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-              <div class="bubble-top">
-                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
-                <span v-if="entry.favorite" class="bubble-star">★</span>
-              </div>
-
-              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
-              <div class="bubble-preview">{{ previewOf(entry) }}</div>
-
-              <div v-if="entry.tags.length" class="bubble-tags">
-                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
-                  #{{ tag.name }}
-                </span>
-              </div>
-            </button>
-          </div>
-        </section>
-
-        <section v-if="yesterdayEntries.length" class="bubble-group">
-          <div class="group-title">昨天</div>
-
-          <div class="bubble-grid">
-            <button v-for="entry in yesterdayEntries" :key="entry.id" class="bubble"
-              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-              <div class="bubble-top">
-                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
-                <span v-if="entry.favorite" class="bubble-star">★</span>
-              </div>
-
-              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
-              <div class="bubble-preview">{{ previewOf(entry) }}</div>
-
-              <div v-if="entry.tags.length" class="bubble-tags">
-                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
-                  #{{ tag.name }}
-                </span>
-              </div>
-            </button>
-          </div>
-        </section>
-
-        <section v-if="olderEntries.length" class="bubble-group">
-          <div class="group-title">更早</div>
-
-          <div class="bubble-grid">
-            <button v-for="entry in olderEntries" :key="entry.id" class="bubble"
-              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-              <div class="bubble-top">
-                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
-                <span v-if="entry.favorite" class="bubble-star">★</span>
-              </div>
-
-              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
-              <div class="bubble-preview">{{ previewOf(entry) }}</div>
-
-              <div v-if="entry.tags.length" class="bubble-tags">
-                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
-                  #{{ tag.name }}
-                </span>
-              </div>
-            </button>
-          </div>
-        </section>
+            <div class="bubble-title">{{ entry.title || '无标题' }}</div>
+            <div class="bubble-preview">{{ previewOf(entry) }}</div>
+          </button>
+        </div>
 
         <!-- 空状态 -->
-        <div v-if="filteredEntries.length === 0" class="no-results">
+        <div v-if="isEmpty" class="no-results">
           <div class="no-results-icon">
-            <TagIcon v-if="props.selectedTagId !== null" />
+            <svg v-if="props.selectedCategoryId !== null" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+            </svg>
+
+            <TrashIcon v-else-if="props.showDeletedOnly" />
+
             <span v-else>⌕</span>
           </div>
 
-          <div>{{ props.selectedTagId !== null ? '该标签下暂无日记' : '没有找到日记' }}</div>
+          <div>
+            {{
+              props.selectedCategoryId !== null
+                ? '这个分类下还没有日记'
+                : '没有找到日记'
+            }}
+          </div>
 
           <small>
             {{
-              props.selectedTagId !== null
-                ? '给日记添加这个标签后就会显示在这里'
+              props.selectedCategoryId !== null
+                ? '给自己分类的日记会显示在这里'
                 : '试试其他搜索关键词'
             }}
           </small>
@@ -394,31 +357,18 @@ defineExpose({
   background: #dedbea;
 }
 
-/* ===== 分组 ===== */
-.bubble-group {
-  margin-bottom: 20px;
-}
-
-.group-title {
-  padding: 6px 2px 9px;
-  color: #9a94ad;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-}
-
 /* ===== 气泡格子 ===== */
 .bubble-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: 1fr;
   gap: 10px;
 }
 
 .bubble {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 13px 14px;
+  gap: 6px;
+  padding: 16px 18px;
   border: 1px solid #eeecf4;
   border-radius: 16px;
   background: #fff;
@@ -447,8 +397,9 @@ defineExpose({
 }
 
 .bubble-date {
-  color: #9a94ad;
-  font-size: 10px;
+  color: #6d6a7c;
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -467,9 +418,9 @@ defineExpose({
 .bubble-title {
   overflow: hidden;
   color: #1d1d1f;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -478,54 +429,36 @@ defineExpose({
 .bubble-preview {
   overflow: hidden;
   color: #8e8a9c;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 12px;
+  line-height: 1.6;
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.bubble-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
-}
-
-.bubble-tag {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: #eceaf6;
-  color: #7a6fa8;
-  font-size: 9.5px;
-}
-
-.bubble.selected .bubble-tag {
-  background: #f2effb;
-  color: #6f5ce8;
+  -webkit-line-clamp: 4;
 }
 
 /* ===== 空状态 ===== */
 .no-results {
-  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 72px 0;
+  padding: 72px 20px;
   color: #8e8a9c;
   font-size: 13px;
   text-align: center;
 }
 
 .no-results-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin-bottom: 12px;
   color: #b9b4c9;
   font-size: 30px;
 }
 
 .no-results-icon svg {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 
 .no-results small {

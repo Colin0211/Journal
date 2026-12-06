@@ -116,6 +116,49 @@ declare global {
         success: boolean
       }>
 
+      // ===== 分类 =====
+
+      listCategories(): Promise<{
+        id: number
+        name: string
+        count: number
+      }[]>
+
+      createCategory(name: string): Promise<{
+        success: boolean
+        category?: {
+          id: number
+          name: string
+          count: number
+        }
+        error?: string
+      }>
+
+      renameCategory(
+        id: number,
+        name: string,
+      ): Promise<{
+        success: boolean
+        category?: {
+          id: number
+          name: string
+        }
+        error?: string
+      }>
+
+      deleteCategory(
+        id: number,
+      ): Promise<{
+        success: boolean
+      }>
+
+      setJournalCategory(
+        journalId: number,
+        categoryId: number | null,
+      ): Promise<{
+        success: boolean
+      }>
+
       // 导出为 Markdown
       exportMarkdown(): Promise<{
         success: boolean

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import TagIcon from './TagIcon.vue'
 import TrashIcon from './TrashIcon.vue'
 
 const props = defineProps<{
   entryCount: number
   showFavoritesOnly: boolean
   showDeletedOnly: boolean
-  selectedTagId: number | null
+  selectedCategoryId: number | null
   stats: {
     streak: number
     entriesThisYear: number
@@ -15,7 +14,7 @@ const props = defineProps<{
     total: number
     favorites: number
   }
-  tags: {
+  categories: {
     id: number
     name: string
     count: number
@@ -26,78 +25,124 @@ const emit = defineEmits<{
   newEntry: []
   openSettings: []
   filterChange: [filter: 'all' | 'favorites' | 'deleted']
-  selectTag: [tagId: number]
-  renameTag: [tagId: number, name: string]
-  deleteTag: [tagId: number]
+  selectCategory: [categoryId: number]
+  createCategory: [name: string]
+  renameCategory: [id: number, name: string]
+  deleteCategory: [id: number]
 }>()
 
 const isAll = computed(
   () =>
     !props.showFavoritesOnly &&
     !props.showDeletedOnly &&
-    props.selectedTagId === null,
+    props.selectedCategoryId === null,
 )
 
 const formattedChars = computed(() =>
   props.stats.charsThisYear.toLocaleString('zh-CN'),
 )
 
-// ===== 标签重命名 / 删除 =====
-const renamingTagId = ref<number | null>(null)
+// ===== 分类：新建 / 重命名 / 删除 =====
+
+const creating = ref(false)
+const newName = ref('')
+const createError = ref('')
+const createInputEl = ref<HTMLInputElement | null>(null)
+
+const renamingId = ref<number | null>(null)
 const renameValue = ref('')
 const renameError = ref('')
-const deletingTagId = ref<number | null>(null)
+const deletingId = ref<number | null>(null)
 const renameInputEl = ref<HTMLInputElement | null>(null)
+
+const setCreateInput = (el: unknown) => {
+  createInputEl.value = (el as HTMLInputElement | null) ?? null
+}
 
 const setRenameInput = (el: unknown) => {
   renameInputEl.value = (el as HTMLInputElement | null) ?? null
 }
 
-const startRename = (tag: { id: number; name: string }) => {
-  renamingTagId.value = tag.id
-  deletingTagId.value = null
-  renameValue.value = tag.name
+const startCreate = () => {
+  creating.value = true
+  renamingId.value = null
+  deletingId.value = null
+  newName.value = ''
+  createError.value = ''
+
+  nextTick(() => createInputEl.value?.focus())
+}
+
+const cancelCreate = () => {
+  creating.value = false
+  newName.value = ''
+  createError.value = ''
+}
+
+const commitCreate = () => {
+  const name = newName.value.trim()
+
+  if (!name) {
+    createError.value = '分类名不能为空'
+    return
+  }
+
+  if (props.categories.some((item) => item.name === name)) {
+    createError.value = '已存在同名分类'
+    return
+  }
+
+  emit('createCategory', name)
+  cancelCreate()
+}
+
+const startRename = (item: { id: number; name: string }) => {
+  renamingId.value = item.id
+  deletingId.value = null
+  creating.value = false
+  renameValue.value = item.name
   renameError.value = ''
 
   nextTick(() => renameInputEl.value?.focus())
 }
 
 const cancelRename = () => {
-  renamingTagId.value = null
+  renamingId.value = null
   renameValue.value = ''
   renameError.value = ''
 }
 
-const commitRename = (tag: { id: number }) => {
+const commitRename = (item: { id: number }) => {
   const name = renameValue.value.trim()
 
   if (!name) {
-    renameError.value = '标签名不能为空'
+    renameError.value = '分类名不能为空'
     return
   }
 
-  if (props.tags.some((item) => item.id !== tag.id && item.name === name)) {
-    renameError.value = '已存在同名标签'
+  if (props.categories.some((row) => row.id !== item.id && row.name === name)) {
+    renameError.value = '已存在同名分类'
     return
   }
 
-  emit('renameTag', tag.id, name)
+  emit('renameCategory', item.id, name)
   cancelRename()
 }
 
-const startDelete = (tag: { id: number }) => {
-  deletingTagId.value = tag.id
-  renamingTagId.value = null
+const startDelete = (item: { id: number }) => {
+  deletingId.value = item.id
+  renamingId.value = null
+  creating.value = false
   renameError.value = ''
 }
 
 const cancelDelete = () => {
-  deletingTagId.value = null
+  deletingId.value = null
 }
 
-const commitDelete = (tag: { id: number }) => {
-  emit('deleteTag', tag.id)
-  deletingTagId.value = null
+const commitDelete = (item: { id: number }) => {
+  emit('deleteCategory', item.id)
+  deletingId.value = null
 }
 </script>
 
@@ -139,10 +184,16 @@ const commitDelete = (tag: { id: number }) => {
     </section>
 
     <div class="sidebar-scroll">
-      <!-- 分类 -->
+      <!-- 分类（所有日记 + 自建分类 + 收藏 + 最近删除） -->
       <nav class="side-nav">
-        <div class="nav-title">分类</div>
+        <div class="nav-title">
+          分类
+          <button class="title-add" title="新建分类" @click="startCreate">
+            ＋
+          </button>
+        </div>
 
+        <!-- 所有日记 -->
         <button class="nav-item" :class="{ active: isAll }" @click="emit('filterChange', 'all')">
           <span class="nav-tile tile-blue">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -158,6 +209,85 @@ const commitDelete = (tag: { id: number }) => {
           <span class="nav-count">{{ props.entryCount }}</span>
         </button>
 
+        <!-- 自建分类 -->
+        <div v-for="item in props.categories" :key="item.id" class="tag-row"
+          :class="{ active: props.selectedCategoryId === item.id }">
+          <!-- 重命名中 -->
+          <template v-if="renamingId === item.id">
+            <input :ref="setRenameInput" v-model="renameValue" class="tag-rename-input" type="text" placeholder="分类名"
+              @keydown.enter="commitRename(item)" @keydown.esc="cancelRename" />
+
+            <button class="tag-mini confirm" title="保存" @click="commitRename(item)">
+              ✓
+            </button>
+
+            <button class="tag-mini" title="取消" @click="cancelRename">
+              ×
+            </button>
+          </template>
+
+          <!-- 删除确认中 -->
+          <template v-else-if="deletingId === item.id">
+            <span class="tag-delete-label">删除「{{ item.name }}」？</span>
+
+            <button class="tag-mini danger" title="确认删除" @click="commitDelete(item)">
+              删除
+            </button>
+
+            <button class="tag-mini" title="取消" @click="cancelDelete">
+              取消
+            </button>
+          </template>
+
+          <!-- 正常显示 -->
+          <template v-else>
+            <button class="tag-main" @click="emit('selectCategory', item.id)">
+              <span class="nav-tile tile-purple">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                  stroke-linejoin="round">
+                  <path d="M4 7a2 2 0 0 1 2-2h3l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+                </svg>
+              </span>
+
+              <span class="nav-label">{{ item.name }}</span>
+              <span class="nav-count">{{ item.count }}</span>
+            </button>
+
+            <div class="tag-actions">
+              <button class="tag-mini" title="重命名分类" @click="startRename(item)">
+                ✎
+              </button>
+
+              <button class="tag-mini danger" title="删除分类" @click="startDelete(item)">
+                <TrashIcon />
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- 新建分类输入 -->
+        <div v-if="creating" class="tag-row">
+          <input :ref="setCreateInput" v-model="newName" class="tag-rename-input" type="text" placeholder="分类名"
+            @keydown.enter="commitCreate" @keydown.esc="cancelCreate" />
+
+          <button class="tag-mini confirm" title="创建" @click="commitCreate">
+            ✓
+          </button>
+
+          <button class="tag-mini" title="取消" @click="cancelCreate">
+            ×
+          </button>
+        </div>
+
+        <div v-if="createError" class="tag-rename-error">
+          {{ createError }}
+        </div>
+
+        <div v-if="renameError" class="tag-rename-error">
+          {{ renameError }}
+        </div>
+
+        <!-- 收藏 -->
         <button class="nav-item" :class="{ active: props.showFavoritesOnly && !props.showDeletedOnly }"
           @click="emit('filterChange', 'favorites')">
           <span class="nav-tile tile-red">
@@ -170,6 +300,7 @@ const commitDelete = (tag: { id: number }) => {
           <span class="nav-count">{{ props.stats.favorites }}</span>
         </button>
 
+        <!-- 最近删除 -->
         <button class="nav-item" :class="{ active: props.showDeletedOnly }"
           @click="emit('filterChange', 'deleted')">
           <span class="nav-tile tile-gray">
@@ -178,74 +309,6 @@ const commitDelete = (tag: { id: number }) => {
 
           <span class="nav-label">最近删除</span>
         </button>
-      </nav>
-
-      <!-- 标签列表 -->
-      <nav class="side-nav tags-nav">
-        <div class="nav-title">
-          标签
-          <span class="nav-title-count">{{ props.tags.length }}</span>
-        </div>
-
-        <div v-for="tag in props.tags" :key="tag.id" class="tag-row"
-          :class="{ active: props.selectedTagId === tag.id }">
-          <!-- 重命名中 -->
-          <template v-if="renamingTagId === tag.id">
-            <input :ref="setRenameInput" v-model="renameValue" class="tag-rename-input" type="text" placeholder="标签名"
-              @keydown.enter="commitRename(tag)" @keydown.esc="cancelRename" />
-
-            <button class="tag-mini confirm" title="保存" @click="commitRename(tag)">
-              ✓
-            </button>
-
-            <button class="tag-mini" title="取消" @click="cancelRename">
-              ×
-            </button>
-          </template>
-
-          <!-- 删除确认中 -->
-          <template v-else-if="deletingTagId === tag.id">
-            <span class="tag-delete-label">删除「{{ tag.name }}」？</span>
-
-            <button class="tag-mini danger" title="确认删除" @click="commitDelete(tag)">
-              删除
-            </button>
-
-            <button class="tag-mini" title="取消" @click="cancelDelete">
-              取消
-            </button>
-          </template>
-
-          <!-- 正常显示 -->
-          <template v-else>
-            <button class="tag-main" @click="emit('selectTag', tag.id)">
-              <span class="nav-tile tile-purple">
-                <TagIcon />
-              </span>
-
-              <span class="nav-label">{{ tag.name }}</span>
-              <span class="nav-count">{{ tag.count }}</span>
-            </button>
-
-            <div class="tag-actions">
-              <button class="tag-mini" title="重命名标签" @click="startRename(tag)">
-                ✎
-              </button>
-
-              <button class="tag-mini danger" title="删除标签" @click="startDelete(tag)">
-                <TrashIcon />
-              </button>
-            </div>
-          </template>
-        </div>
-
-        <div v-if="props.tags.length === 0" class="tags-empty">
-          还没有标签，在编辑器里添加后会显示在这里
-        </div>
-
-        <div v-if="renameError" class="tag-rename-error">
-          {{ renameError }}
-        </div>
       </nav>
     </div>
 
@@ -442,6 +505,28 @@ const commitDelete = (tag: { id: number }) => {
   font-weight: 500;
 }
 
+.title-add {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9a94ad;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.title-add:hover {
+  background: rgba(120, 90, 240, 0.12);
+  color: #6f5ce8;
+}
+
 .nav-item {
   width: 100%;
   height: 34px;
@@ -531,7 +616,7 @@ const commitDelete = (tag: { id: number }) => {
   align-items: center;
   gap: 3px;
   padding: 1px 5px;
-  margin-bottom: 1px;
+  margin-bottom: 2px;
   border-radius: 9px;
   transition: background 0.15s;
 }
@@ -547,7 +632,7 @@ const commitDelete = (tag: { id: number }) => {
 .tag-main {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 34px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -638,13 +723,6 @@ const commitDelete = (tag: { id: number }) => {
   font-size: 10.5px;
 }
 
-.tags-empty {
-  padding: 3px 12px 6px;
-  color: #b3aec4;
-  font-size: 10.5px;
-  line-height: 1.6;
-}
-
 .sidebar-bottom {
   padding-top: 8px;
   margin-top: 4px;
@@ -663,8 +741,7 @@ const commitDelete = (tag: { id: number }) => {
   .insight-card,
   .nav-title,
   .nav-label,
-  .nav-count,
-  .tags-empty {
+  .nav-count {
     display: none;
   }
 

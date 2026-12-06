@@ -75,6 +75,29 @@ function initDatabase() {
     console.log('SQLite: added deleted_at column')
   }
 
+  // 创建分类表
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      created_at TEXT
+    )
+  `)
+
+  // category_id 字段：日记归属的分类
+  const hasCategoryId = columns.some(
+    (column) => column.name === 'category_id',
+  )
+
+  if (!hasCategoryId) {
+    db.exec(`
+    ALTER TABLE journals
+    ADD COLUMN category_id INTEGER
+  `)
+
+    console.log('SQLite: added category_id column')
+  }
+
   // 创建标签表
   db.exec(`
     CREATE TABLE IF NOT EXISTS tags (
@@ -134,7 +157,8 @@ function getAllJournals() {
       updated_at,
       favorite,
       deleted,
-      deleted_at
+      deleted_at,
+      category_id
     FROM journals
     WHERE deleted = 0
     ORDER BY updated_at DESC
@@ -603,6 +627,116 @@ function importJournals(list) {
   return run(list)
 }
 
+// ================================
+// 分类相关操作
+// ================================
+
+// 获取所有分类（含未删除日记数量）
+function getAllCategories() {
+  const db = getDatabase()
+
+  return db.prepare(`
+    SELECT
+      categories.id,
+      categories.name,
+      (
+        SELECT COUNT(*)
+        FROM journals
+        WHERE journals.category_id = categories.id
+          AND journals.deleted = 0
+      ) AS count
+    FROM categories
+    ORDER BY categories.id ASC
+  `).all()
+}
+
+// 新建分类
+function createCategory(name) {
+  const db = getDatabase()
+
+  const value = String(name ?? '').trim()
+
+  if (!value) {
+    return { success: false, error: '分类名不能为空' }
+  }
+
+  const existing = db.prepare(`
+    SELECT id FROM categories WHERE name = ?
+  `).get(value)
+
+  if (existing) {
+    return { success: false, error: '已存在同名分类' }
+  }
+
+  const result = db.prepare(`
+    INSERT INTO categories (name, created_at) VALUES (?, ?)
+  `).run(value, new Date().toISOString())
+
+  return {
+    success: true,
+    category: { id: result.lastInsertRowid, name: value, count: 0 },
+  }
+}
+
+// 重命名分类
+function renameCategory(id, name) {
+  const db = getDatabase()
+
+  const value = String(name ?? '').trim()
+
+  if (!value) {
+    return { success: false, error: '分类名不能为空' }
+  }
+
+  const current = db.prepare(`
+    SELECT id, name FROM categories WHERE id = ?
+  `).get(id)
+
+  if (!current) {
+    return { success: false, error: '分类不存在' }
+  }
+
+  const existing = db.prepare(`
+    SELECT id FROM categories WHERE name = ? AND id <> ?
+  `).get(value, id)
+
+  if (existing) {
+    return { success: false, error: '已存在同名分类' }
+  }
+
+  db.prepare(`
+    UPDATE categories SET name = ? WHERE id = ?
+  `).run(value, id)
+
+  return { success: true, category: { id, name: value } }
+}
+
+// 删除分类（日记保留，只清除归属）
+function deleteCategory(id) {
+  const db = getDatabase()
+
+  db.prepare(`
+    UPDATE journals SET category_id = NULL WHERE category_id = ?
+  `).run(id)
+
+  const result = db.prepare(`
+    DELETE FROM categories WHERE id = ?
+  `).run(id)
+
+  return { success: result.changes > 0 }
+}
+
+// 设置某篇日记的分类
+function setJournalCategory(journalId, categoryId) {
+  const db = getDatabase()
+
+  const result = db.prepare(`
+    UPDATE journals SET category_id = ? WHERE id = ?
+  `).run(categoryId ?? null, journalId)
+
+  return { success: result.changes > 0 }
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -624,4 +758,9 @@ module.exports = {
   renameTag,
   deleteTag,
   cleanupUnusedTags,
+  getAllCategories,
+  createCategory,
+  renameCategory,
+  deleteCategory,
+  setJournalCategory,
 }
