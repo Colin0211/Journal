@@ -30,6 +30,9 @@ export function useJournal() {
     const tags = ref<Tag[]>([])
     const selectedTagId = ref<number | null>(null)
 
+    // 保存状态：saving 保存中 / saved 已保存 / error 保存失败
+    const saveStatus = ref<'saved' | 'saving' | 'error'>('saved')
+
     // 计算当前选中的日记条目
     const selectedEntry = computed(() => {
         if (showDeletedOnly.value) {
@@ -181,6 +184,58 @@ export function useJournal() {
         }))
     })
 
+    // 侧边栏统计：连续记录天数、今年篇数、今年字数
+    const journalStats = computed(() => {
+        const now = new Date()
+        const currentYear = now.getFullYear()
+
+        let entriesThisYear = 0
+        let charsThisYear = 0
+
+        // 用创建日期判断，导入的历史日记也能正确计入
+        const dayKeys = new Set<string>()
+
+        const dayKey = (date: Date) =>
+            `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+
+        for (const entry of entries.value) {
+            const date = new Date(entry.createdAt)
+
+            if (Number.isNaN(date.getTime())) {
+                continue
+            }
+
+            dayKeys.add(dayKey(date))
+
+            if (date.getFullYear() === currentYear) {
+                entriesThisYear++
+                charsThisYear += entry.content.replace(/\s/g, '').length
+            }
+        }
+
+        // 连续记录：从今天（或昨天）往前数
+        let streak = 0
+        const cursor = new Date()
+        cursor.setHours(0, 0, 0, 0)
+
+        if (!dayKeys.has(dayKey(cursor))) {
+            cursor.setDate(cursor.getDate() - 1)
+        }
+
+        while (dayKeys.has(dayKey(cursor))) {
+            streak++
+            cursor.setDate(cursor.getDate() - 1)
+        }
+
+        return {
+            streak,
+            entriesThisYear,
+            charsThisYear,
+            total: entries.value.length,
+            favorites: entries.value.filter((entry) => entry.favorite).length,
+        }
+    })
+
     // 将 SQLite 数据转换成 Vue 使用的 JournalEntry
     const convertJournal = (journal: {
         id: number
@@ -237,6 +292,7 @@ export function useJournal() {
             }))
 
             selectedId.value = entries.value[0]?.id ?? null
+            saveStatus.value = 'saved'
 
             console.log('SQLite 日记加载成功：', entries.value)
         } catch (error) {
@@ -262,26 +318,6 @@ export function useJournal() {
             tags.value = await window.electronAPI.getAllTags()
         } catch (error) {
             console.error('加载标签失败：', error)
-        }
-    }
-
-    // 加载某篇日记的标签，并同步到对应的 entry
-    const loadJournalTags = async (journalId: number): Promise<Tag[]> => {
-        try {
-            const tagList = await window.electronAPI.getJournalTags(journalId)
-
-            const entry =
-                entries.value.find((e) => e.id === journalId) ??
-                deletedEntries.value.find((e) => e.id === journalId)
-
-            if (entry) {
-                entry.tags = tagList
-            }
-
-            return tagList
-        } catch (error) {
-            console.error('加载日记标签失败：', error)
-            return []
         }
     }
 
@@ -632,9 +668,10 @@ export function useJournal() {
 
             await loadTags()
 
-            // 如果当前正在按这个标签过滤，退回标签列表
+            // 如果当前正在按这个标签过滤，退回全部日记
             if (selectedTagId.value === tagId) {
                 selectedTagId.value = null
+                showTagsOnly.value = false
                 selectedId.value = null
             }
 
@@ -700,7 +737,8 @@ export function useJournal() {
         const entry = entries.value.find((item) => item.id === id)
 
         if (entry) {
-            await updateEntry(entry.id, entry.title, entry.content)
+            const ok = await updateEntry(entry.id, entry.title, entry.content)
+            saveStatus.value = ok ? 'saved' : 'error'
         }
     }
 
@@ -712,14 +750,17 @@ export function useJournal() {
         const entry = selectedEntry.value
 
         if (!entry) {
+            saveStatus.value = 'saved'
             return
         }
 
-        await updateEntry(
+        const ok = await updateEntry(
             entry.id,
             entry.title,
             entry.content,
         )
+
+        saveStatus.value = ok ? 'saved' : 'error'
     }
 
     // 处理内容变化，延迟保存
@@ -743,10 +784,49 @@ export function useJournal() {
 
         entry.updatedAt = Date.now()
         pendingEntryId = entry.id
+        saveStatus.value = 'saving'
 
         scheduleSave()
     }
 
+    // ===== 浏览 / 编辑模式 =====
+
+    // 正在编辑的日记 id；与 selectedId 不一致即表示处于只读浏览态
+    const editingEntryId = ref<number | null>(null)
+
+    const isEditing = computed(
+        () =>
+            editingEntryId.value !== null &&
+            editingEntryId.value === selectedId.value,
+    )
+
+    // 进入编辑模式
+    const startEditing = () => {
+        const entry = selectedEntry.value
+
+        if (!entry) {
+            return
+        }
+
+        editingEntryId.value = entry.id
+    }
+
+    // 退出编辑模式（先把待保存的改动落盘）
+    const stopEditing = async () => {
+        editingEntryId.value = null
+
+        await flushPendingSave()
+    }
+
+    // 切换编辑模式
+    const toggleEditing = async () => {
+        if (isEditing.value) {
+            await stopEditing()
+            return
+        }
+
+        startEditing()
+    }
 
     return {
         entries,
@@ -759,6 +839,8 @@ export function useJournal() {
         showFavoritesOnly,
         showDeletedOnly,
         showTagsOnly,
+        saveStatus,
+        isEditing,
         todayEntries,
         yesterdayEntries,
         olderEntries,
@@ -767,6 +849,7 @@ export function useJournal() {
         selectedTagId,
         selectedTag,
         tagsWithCount,
+        journalStats,
 
         loadEntries,
         createEntry,
@@ -777,9 +860,11 @@ export function useJournal() {
         permanentlyDeleteEntry,
         handleContentChange,
         saveCurrentEntry,
+        startEditing,
+        stopEditing,
+        toggleEditing,
         toggleFavorite,
         loadTags,
-        loadJournalTags,
         addTagToEntry,
         removeTagFromEntry,
         renameTag,

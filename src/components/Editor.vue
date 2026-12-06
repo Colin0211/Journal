@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { JournalEntry, Tag } from '../composables/useJournal'
 import TagIcon from './TagIcon.vue'
 import TrashIcon from './TrashIcon.vue'
@@ -10,6 +10,8 @@ const props = defineProps<{
   isDeleted: boolean
   isTags: boolean
   isSearching: boolean
+  isEditing: boolean
+  saveStatus: 'saved' | 'saving' | 'error'
   allTags: Tag[]
 }>()
 
@@ -20,9 +22,27 @@ const emit = defineEmits<{
   permanentlyDelete: [id: number]
   contentChange: []
   newEntry: []
+  toggleEdit: []
+  back: []
   addTag: [name: string]
   removeTag: [tagId: number]
 }>()
+
+// 保存状态文案
+const saveLabel = computed(() => {
+  if (props.saveStatus === 'saving') {
+    return '保存中…'
+  }
+
+  if (props.saveStatus === 'error') {
+    return '保存失败'
+  }
+
+  return '已保存'
+})
+
+// 只读：回收站日记，或尚未进入编辑模式
+const isReadonly = computed(() => props.isDeleted || !props.isEditing)
 
 // 标题输入框
 const titleInput = ref<HTMLInputElement | null>(null)
@@ -127,47 +147,63 @@ const formatDeleteDate = (timestamp: number | null) => {
 <template>
   <main class="editor">
     <template v-if="props.entry">
-      <header class="editor-toolbar">
-        <div class="editor-toolbar-left">
-          <span v-if="!props.isDeleted" class="saved-indicator">
-            <span class="saved-dot"></span>
-            已保存
-          </span>
+      <header class="editor-top">
+        <div class="editor-meta">
+          <button class="back-button" title="返回列表" @click="emit('back')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+              stroke-linejoin="round">
+              <path d="m15 18-6-6 6-6" />
+            </svg>
+          </button>
 
-          <span v-else class="deleted-indicator">
-            <span class="deleted-dot"></span>
-            已移至最近删除
-          </span>
+          <div class="editor-info">
+            <div class="editor-date">{{ formatDateLabel(props.entry.updatedAt) }}</div>
+
+            <div v-if="!props.isDeleted" class="editor-status" :class="props.saveStatus">
+              <span class="status-dot"></span>
+              {{ saveLabel }}
+            </div>
+
+            <div v-else class="editor-status deleted">
+              <span class="status-dot"></span>
+              已移至最近删除
+            </div>
+          </div>
         </div>
 
-        <div class="editor-toolbar-right">
-          <!-- 正常日记 -->
-          <template v-if="!props.isDeleted">
-            <button class="toolbar-button" :class="{ favorite: props.entry.favorite }" title="收藏"
-              @click="emit('toggleFavorite')">
-              {{ props.entry.favorite ? '★' : '☆' }}
-            </button>
+        <div class="editor-actions">
+          <div class="action-pill">
+            <template v-if="!props.isDeleted">
+              <button class="action-btn" :class="{ on: props.entry.favorite }" title="收藏"
+                @click="emit('toggleFavorite')">
+                {{ props.entry.favorite ? '★' : '☆' }}
+              </button>
 
-            <button class="toolbar-button" :class="{ active: showTagPanel }" title="添加标签"
-              @click="toggleTagPanel">
-              <TagIcon />
-            </button>
+              <button class="action-btn" :class="{ on: showTagPanel }" title="标签" @click="toggleTagPanel">
+                <TagIcon />
+              </button>
 
-            <button class="toolbar-button" title="删除" @click="emit('delete')">
-              <TrashIcon />
-            </button>
-          </template>
+              <button class="action-btn danger" title="删除" @click="emit('delete')">
+                <TrashIcon />
+              </button>
+            </template>
 
-          <!-- 回收站日记 -->
-          <template v-else>
-            <button class="toolbar-button" title="恢复日记" @click="emit('restore', props.entry.id)">
-              ↩
-            </button>
+            <template v-else>
+              <button class="action-btn" title="恢复日记" @click="emit('restore', props.entry.id)">
+                ↩
+              </button>
 
-            <button class="toolbar-button" title="永久删除" @click="emit('permanentlyDelete', props.entry.id)">
-              <TrashIcon />
-            </button>
-          </template>
+              <button class="action-btn danger" title="永久删除"
+                @click="emit('permanentlyDelete', props.entry.id)">
+                <TrashIcon />
+              </button>
+            </template>
+          </div>
+
+          <button v-if="!props.isDeleted" class="done-btn" :class="{ editing: props.isEditing }"
+            @click="emit('toggleEdit')">
+            {{ props.isEditing ? '完成' : '编辑' }}
+          </button>
         </div>
 
         <!-- 标签面板 -->
@@ -214,11 +250,7 @@ const formatDeleteDate = (timestamp: number | null) => {
         </div>
       </header>
 
-      <article class="editor-document">
-        <div class="document-date">
-          {{ formatDateLabel(props.entry.updatedAt) }}
-        </div>
-
+      <article class="editor-document" :class="{ 'view-mode': !props.isEditing && !props.isDeleted }">
         <!-- 文档中的标签（只读展示） -->
         <div v-if="!props.isDeleted && props.entry.tags.length" class="document-tags">
           <span v-for="tag in props.entry.tags" :key="tag.id" class="doc-tag">
@@ -233,12 +265,12 @@ const formatDeleteDate = (timestamp: number | null) => {
         </div>
 
         <input :value="props.entry.title" class="document-title" type="text" placeholder="无标题"
-          :readonly="props.isDeleted" @input="
+          :readonly="isReadonly" @input="
             props.entry.title = ($event.target as HTMLInputElement).value,
             emit('contentChange')
             " />
 
-        <textarea :value="props.entry.content" class="document-body" placeholder="今天发生了什么？" :readonly="props.isDeleted"
+        <textarea :value="props.entry.content" class="document-body" placeholder="今天发生了什么？" :readonly="isReadonly"
           @input="
             props.entry.content = ($event.target as HTMLTextAreaElement).value,
             emit('contentChange')
@@ -324,10 +356,6 @@ const formatDeleteDate = (timestamp: number | null) => {
 </template>
 
 <style scoped>
-/* ================================
-   编辑器
-================================ */
-
 .editor {
   min-width: 0;
   flex: 1;
@@ -336,143 +364,230 @@ const formatDeleteDate = (timestamp: number | null) => {
   background: #fff;
 }
 
-.editor-toolbar {
-  height: 62px;
-  flex-shrink: 0;
+/* ===== 顶部栏 ===== */
+.editor-top {
   position: relative;
+  flex-shrink: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 0 27px;
-  border-bottom: 1px solid #f0f0f2;
+  gap: 16px;
+  padding: 18px 26px 8px;
 }
 
-.saved-indicator {
+.editor-meta {
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  color: #999;
-  font-size: 10px;
+  gap: 10px;
 }
 
-.saved-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #b7b7bd;
+.editor-info {
+  min-width: 0;
 }
 
-.deleted-indicator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #999;
-  font-size: 10px;
-}
-
-.deleted-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #c7c7cc;
-}
-
-.editor-toolbar-right {
-  display: flex;
-  gap: 3px;
-}
-
-.toolbar-button {
-  width: 34px;
-  height: 34px;
+.back-button {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #6d6d72;
-  font-size: 16px;
+  padding: 0;
+  border: 1px solid #f0eff5;
+  border-radius: 50%;
+  background: #fff;
+  color: #6d6a7c;
   cursor: pointer;
+  box-shadow: 0 1px 4px rgba(28, 24, 51, 0.06);
+  transition: background 0.15s;
 }
 
-.toolbar-button:hover {
-  background: #f2f2f7;
+.back-button:hover {
+  background: #f3f1f9;
 }
 
-.toolbar-button.favorite {
-  color: #555;
+.back-button svg {
+  width: 16px;
+  height: 16px;
 }
 
-.toolbar-button.active {
-  background: #e8e8ed;
+.editor-date {
   color: #1d1d1f;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
 }
 
-/* ================================
-   标签面板
-================================ */
+.editor-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  color: #a9a4b8;
+  font-size: 10px;
+}
 
+.status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c8c4d6;
+}
+
+.editor-status.saving .status-dot {
+  background: #e0a030;
+}
+
+.editor-status.error {
+  color: #d34a4a;
+}
+
+.editor-status.error .status-dot {
+  background: #d34a4a;
+}
+
+.editor-status.deleted .status-dot {
+  background: #b9b4c9;
+}
+
+/* ===== 操作区 ===== */
+.editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.action-pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #f0eff5;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(28, 24, 51, 0.07);
+}
+
+.action-btn {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #6d6a7c;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.action-btn:hover {
+  background: #f3f1f9;
+}
+
+.action-btn.on {
+  background: #f3f1f9;
+  color: #6f5ce8;
+}
+
+.action-btn.danger:hover {
+  background: #ffeaea;
+  color: #d34a4a;
+}
+
+.done-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 15px;
+  background: #6f5ce8;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(111, 92, 232, 0.32);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.done-btn:hover {
+  background: #5f4ddc;
+  transform: translateY(-1px);
+}
+
+.done-btn.editing {
+  background: #2f8a52;
+  box-shadow: 0 3px 10px rgba(47, 138, 82, 0.3);
+}
+
+/* ===== 标签面板 ===== */
 .tag-panel {
   position: absolute;
-  top: 52px;
-  right: 27px;
+  top: 56px;
+  right: 26px;
   z-index: 20;
-  width: 260px;
-  padding: 13px;
-  border: 1px solid #e5e5e7;
-  border-radius: 12px;
+  width: 268px;
+  padding: 14px;
+  border: 1px solid #efedf6;
+  border-radius: 16px;
   background: #fff;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 16px 40px rgba(28, 24, 51, 0.16);
 }
 
 .tag-panel-header {
   margin-bottom: 10px;
-  color: #8e8e93;
-  font-size: 11px;
+  color: #9a94ad;
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.3px;
 }
 
 .tags-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 6px;
 }
 
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 4px 9px;
   border-radius: 999px;
-  background: #f2f2f7;
-  color: #5f5f63;
-  font-size: 12px;
+  background: #f4f3f9;
+  color: #5a566c;
+  font-size: 11.5px;
 }
 
 .tag-remove {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: #c7c7cc;
+  background: #cfcbdd;
   color: #fff;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1;
   cursor: pointer;
 }
 
 .tag-remove:hover {
-  background: #9a9a9f;
+  background: #a9a4b8;
 }
 
 .tags-empty {
-  color: #b1b1b6;
-  font-size: 12px;
+  color: #b3aec4;
+  font-size: 11.5px;
 }
 
 .tag-input-row {
@@ -487,8 +602,8 @@ const formatDeleteDate = (timestamp: number | null) => {
   min-width: 0;
   flex: 1;
   padding: 0 10px;
-  border: 1px solid #e5e5e7;
-  border-radius: 8px;
+  border: 1px solid #e8e8ee;
+  border-radius: 9px;
   outline: none;
   background: #fff;
   color: #1d1d1f;
@@ -496,11 +611,12 @@ const formatDeleteDate = (timestamp: number | null) => {
 }
 
 .tag-input:focus {
-  border-color: #c7c7cc;
+  border-color: #c9bffa;
+  box-shadow: 0 0 0 3px rgba(111, 92, 232, 0.1);
 }
 
 .tag-input::placeholder {
-  color: #b1b1b6;
+  color: #b3aec4;
 }
 
 .tag-add-button {
@@ -508,26 +624,26 @@ const formatDeleteDate = (timestamp: number | null) => {
   padding: 0 12px;
   flex-shrink: 0;
   border: none;
-  border-radius: 8px;
-  background: #1d1d1f;
+  border-radius: 9px;
+  background: #6f5ce8;
   color: #fff;
   font-size: 12px;
   cursor: pointer;
 }
 
 .tag-add-button:hover {
-  background: #333336;
+  background: #5f4ddc;
 }
 
 .tag-suggestions {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #f0f0f2;
+  border-top: 1px solid #f2f0f8;
 }
 
 .tag-panel-subheader {
   margin-bottom: 8px;
-  color: #b1b1b6;
+  color: #b3aec4;
   font-size: 10px;
   font-weight: 600;
 }
@@ -535,55 +651,52 @@ const formatDeleteDate = (timestamp: number | null) => {
 .tag-chip-clickable {
   border: none;
   cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
 
 .tag-chip-clickable:hover {
-  background: #e8e8ed;
+  background: #eceaf6;
 }
 
 .tag-chip-clickable.selected {
-  background: #1d1d1f;
+  background: #6f5ce8;
   color: #fff;
 }
 
+/* ===== 正文 ===== */
 .editor-document {
-  width: min(860px, calc(100% - 120px));
+  width: min(720px, calc(100% - 56px));
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   margin: 0 auto;
-  padding: 58px 0 24px;
+  padding: 14px 0 32px;
 }
 
-.document-date {
-  margin-bottom: 17px;
-  color: #8e8e93;
-  font-size: 12px;
-}
-
-/* 文档中的标签展示 */
 .document-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-bottom: 14px;
+  gap: 6px;
+  margin-bottom: 12px;
 }
 
 .doc-tag {
   padding: 3px 10px;
   border-radius: 999px;
-  background: #f2f2f7;
-  color: #6d6d72;
-  font-size: 12px;
+  background: #f2effb;
+  color: #6f5ce8;
+  font-size: 11.5px;
 }
 
 .deleted-notice {
-  margin-bottom: 20px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #f5f5f7;
-  color: #8e8e93;
-  font-size: 11px;
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f7f6fb;
+  color: #8e8a9c;
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 .document-title {
@@ -593,42 +706,49 @@ const formatDeleteDate = (timestamp: number | null) => {
   outline: none;
   background: transparent;
   color: #1d1d1f;
-  font-size: 36px;
+  font-size: 30px;
   font-weight: 700;
-  letter-spacing: -1.3px;
+  line-height: 1.25;
+  letter-spacing: -0.9px;
 }
 
 .document-title::placeholder {
-  color: #d1d1d6;
+  color: #d5d2e0;
 }
 
 .document-body {
   width: 100%;
   flex: 1;
-  min-height: 250px;
-  margin-top: 27px;
+  min-height: 260px;
+  margin-top: 18px;
   padding: 0;
   resize: none;
   border: none;
   outline: none;
   background: transparent;
-  color: #343437;
+  color: #3a3648;
   font-family: inherit;
-  font-size: 16px;
+  font-size: 14.5px;
   line-height: 1.95;
 }
 
 .document-body::placeholder {
-  color: #b7b7bc;
+  color: #b9b4c9;
 }
 
 .document-meta {
-  padding-top: 15px;
-  color: #b1b1b6;
+  padding-top: 18px;
+  color: #b9b4c9;
   font-size: 10px;
   text-align: center;
 }
 
+.editor-document.view-mode .document-title,
+.editor-document.view-mode .document-body {
+  cursor: default;
+}
+
+/* ===== 空状态 ===== */
 .empty-editor {
   flex: 1;
   display: flex;
@@ -636,46 +756,55 @@ const formatDeleteDate = (timestamp: number | null) => {
   align-items: center;
   justify-content: center;
   text-align: center;
+  padding: 0 24px;
 }
 
 .empty-editor-icon {
-  width: 68px;
-  height: 68px;
+  width: 64px;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 18px;
-  border-radius: 17px;
-  background: #f2f2f7;
-  color: #777;
-  font-size: 30px;
+  border-radius: 20px;
+  background: #f4f2fb;
+  color: #8d87a3;
+  font-size: 28px;
+}
+
+.empty-editor-icon svg {
+  width: 26px;
+  height: 26px;
 }
 
 .empty-editor h2 {
   margin: 0;
-  color: #333;
-  font-size: 21px;
+  color: #1d1d1f;
+  font-size: 19px;
+  font-weight: 600;
 }
 
 .empty-editor p {
-  margin: 10px 0 20px;
-  color: #999;
-  font-size: 13px;
+  margin: 8px 0 20px;
+  color: #9a94ad;
+  font-size: 12.5px;
   line-height: 1.7;
 }
 
 .empty-editor-button {
-  height: 36px;
-  padding: 0 17px;
+  height: 34px;
+  padding: 0 18px;
   border: none;
-  border-radius: 9px;
-  background: #1d1d1f;
+  border-radius: 17px;
+  background: #6f5ce8;
   color: #fff;
-  font-size: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
+  box-shadow: 0 4px 12px rgba(111, 92, 232, 0.3);
 }
 
 .empty-editor-button:hover {
-  background: #333336;
+  background: #5f4ddc;
 }
 </style>

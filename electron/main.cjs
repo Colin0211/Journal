@@ -31,6 +31,12 @@ const path = require('path')
 // Node.js 文件系统模块
 const fs = require('fs')
 
+// Apple 手记导出包读取工具（ZIP / 文件夹）
+const {
+  collectEntriesFromZip,
+  collectEntriesFromFolder,
+} = require('./apple-journal.cjs')
+
 // 主窗口
 let mainWindow = null
 
@@ -385,6 +391,80 @@ ipcMain.handle('data:backupDatabase', async () => {
   }
 
   return { success: true, file: result.filePath }
+})
+
+// 选择并读取 Apple 手记导出内容
+ipcMain.handle('data:pickAppleJournal', async (_, kind) => {
+  if (kind === 'folder') {
+    const picked = await dialog.showOpenDialog({
+      title: '选择解压后的 Apple 手记文件夹（包含 entries）',
+      properties: ['openDirectory'],
+    })
+
+    if (picked.canceled || !picked.filePaths[0]) {
+      return { success: false, canceled: true }
+    }
+
+    const entries = collectEntriesFromFolder(picked.filePaths[0])
+
+    return { success: true, entries }
+  }
+
+  const picked = await dialog.showOpenDialog({
+    title: '选择 Apple 手记导出包（.zip）或条目文件',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Apple 手记导出包', extensions: ['zip'] },
+      { name: '手记条目', extensions: ['html', 'htm'] },
+    ],
+  })
+
+  if (picked.canceled || !picked.filePaths[0]) {
+    return { success: false, canceled: true }
+  }
+
+  const filePath = picked.filePaths[0]
+
+  try {
+    if (filePath.toLowerCase().endsWith('.zip')) {
+      const stat = fs.statSync(filePath)
+
+      if (stat.size > 512 * 1024 * 1024) {
+        return {
+          success: false,
+          error: '导出包超过 512MB，请先解压后用「文件夹导入」',
+        }
+      }
+
+      return { success: true, entries: collectEntriesFromZip(fs.readFileSync(filePath)) }
+    }
+
+    const stat = fs.statSync(filePath)
+
+    return {
+      success: true,
+      entries: [
+        {
+          name: path.basename(filePath),
+          mtime: stat.mtimeMs,
+          html: fs.readFileSync(filePath, 'utf8'),
+        },
+      ],
+    }
+  } catch (error) {
+    return { success: false, error: `读取导出文件失败：${error.message}` }
+  }
+})
+
+// 批量导入已解析好的外部日记
+ipcMain.handle('data:importEntries', (_, list) => {
+  if (!Array.isArray(list) || list.length === 0) {
+    return { success: false, error: '没有可导入的日记' }
+  }
+
+  const count = importJournals(list)
+
+  return { success: true, count }
 })
 
 // Electron 启动

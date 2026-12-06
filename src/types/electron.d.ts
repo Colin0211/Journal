@@ -149,6 +149,32 @@ declare global {
         file?: string
         error?: string
       }>
+
+      // 选择并读取 Apple 手记导出内容
+      pickAppleJournal(kind: 'zip' | 'folder'): Promise<{
+        success: boolean
+        canceled?: boolean
+        entries?: {
+          name: string
+          mtime: number
+          html: string
+        }[]
+        error?: string
+      }>
+
+      // 批量导入已解析好的外部日记
+      importEntries(
+        list: {
+          title: string
+          content: string
+          created_at: string
+          updated_at: string
+        }[],
+      ): Promise<{
+        success: boolean
+        count?: number
+        error?: string
+      }>
     }
   }
 }

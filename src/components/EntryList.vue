@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { JournalEntry } from '../composables/useJournal'
 import TagIcon from './TagIcon.vue'
 import TrashIcon from './TrashIcon.vue'
@@ -15,12 +15,6 @@ const props = defineProps<{
   filteredEntries: JournalEntry[]
   showFavoritesOnly: boolean
   showDeletedOnly: boolean
-  showTagsOnly: boolean
-  tags: {
-    id: number
-    name: string
-    count: number
-  }[]
   selectedTagId: number | null
   selectedTagName: string | null
 }>()
@@ -29,11 +23,9 @@ const emit = defineEmits<{
   'update:searchText': [value: string]
   selectEntry: [id: number]
   newEntry: []
-  selectTag: [tagId: number]
-  backToTags: []
-  renameTag: [tagId: number, name: string]
-  deleteTag: [tagId: number]
 }>()
+
+const searchInput = ref<HTMLInputElement | null>(null)
 
 const formatListDate = (timestamp: number) => {
   return new Date(timestamp).toLocaleDateString('zh-CN', {
@@ -42,7 +34,6 @@ const formatListDate = (timestamp: number) => {
   })
 }
 
-// 处理删除时间
 const formatDeletedDate = (timestamp: number | null) => {
   if (!timestamp) {
     return '未知'
@@ -60,76 +51,44 @@ const getRemainingDays = (deletedAt: number) => {
   return Math.max(remaining, 0)
 }
 
-const searchInput = ref<HTMLInputElement | null>(null)
+// 卡片正文预览：压平换行并截断
+const previewOf = (entry: JournalEntry, length = 120) => {
+  const text = entry.content.replace(/\s*\n+\s*/g, ' ').trim()
 
-// 标签视图：未选中具体标签，显示标签列表
-const showTagList = computed(
-  () => props.showTagsOnly && props.selectedTagId === null,
-)
-
-// 标签视图：已选中具体标签，显示该标签下的日记
-const showTaggedEntries = computed(
-  () => props.showTagsOnly && props.selectedTagId !== null,
-)
-
-// ===== 标签重命名 / 删除 =====
-
-const renamingTagId = ref<number | null>(null)
-const renameValue = ref('')
-const renameError = ref('')
-const deletingTagId = ref<number | null>(null)
-const renameInputEl = ref<HTMLInputElement | null>(null)
-
-const setRenameInput = (el: unknown) => {
-  renameInputEl.value = (el as HTMLInputElement | null) ?? null
+  return text.slice(0, length) || '暂无内容'
 }
 
-const startRename = (tag: { id: number; name: string }) => {
-  renamingTagId.value = tag.id
-  deletingTagId.value = null
-  renameValue.value = tag.name
-  renameError.value = ''
-
-  nextTick(() => renameInputEl.value?.focus())
-}
-
-const cancelRename = () => {
-  renamingTagId.value = null
-  renameValue.value = ''
-  renameError.value = ''
-}
-
-const commitRename = (tag: { id: number }) => {
-  const name = renameValue.value.trim()
-
-  if (!name) {
-    renameError.value = '标签名不能为空'
-    return
+const pageTitle = computed(() => {
+  if (props.showDeletedOnly) {
+    return '最近删除'
   }
 
-  if (props.tags.some((item) => item.id !== tag.id && item.name === name)) {
-    renameError.value = '已存在同名标签'
-    return
+  if (props.selectedTagId !== null) {
+    return props.selectedTagName ? `#${props.selectedTagName}` : '标签'
   }
 
-  emit('renameTag', tag.id, name)
-  cancelRename()
-}
+  if (props.showFavoritesOnly) {
+    return '收藏'
+  }
 
-const startDelete = (tag: { id: number }) => {
-  deletingTagId.value = tag.id
-  renamingTagId.value = null
-  renameError.value = ''
-}
+  return '所有日记'
+})
 
-const cancelDelete = () => {
-  deletingTagId.value = null
-}
+const pageCount = computed(() => {
+  if (props.showDeletedOnly) {
+    return `${props.deletedEntries.length} 篇日记`
+  }
 
-const commitDelete = (tag: { id: number }) => {
-  emit('deleteTag', tag.id)
-  deletingTagId.value = null
-}
+  if (props.selectedTagId !== null) {
+    return `${props.filteredEntries.length} 篇日记`
+  }
+
+  if (props.showFavoritesOnly) {
+    return `${props.filteredEntries.length} 篇收藏`
+  }
+
+  return `${props.entries.length} 篇日记`
+})
 
 defineExpose({
   searchInput,
@@ -137,54 +96,29 @@ defineExpose({
 </script>
 
 <template>
-  <section class="entry-panel">
-    <header class="entry-header">
-      <div>
-        <h1>
-          {{
-            props.showDeletedOnly
-              ? '最近删除'
-              : showTagList
-                ? '标签'
-                : showTaggedEntries
-                  ? `#${props.selectedTagName}`
-                  : props.showFavoritesOnly
-                    ? '收藏'
-                    : '日记'
-          }}
-        </h1>
-
-        <div class="entry-total">
-          {{
-            props.showDeletedOnly
-              ? `${props.deletedEntries.length} 篇日记`
-              : showTagList
-                ? `${props.tags.length} 个标签`
-                : showTaggedEntries
-                  ? `${props.filteredEntries.length} 篇日记`
-                  : props.showFavoritesOnly
-                    ? `${props.filteredEntries.length} 篇收藏`
-                    : `${entries.length} 篇日记`
-          }}
-        </div>
+  <section class="main-panel">
+    <header class="main-header">
+      <div class="main-heading">
+        <h1>{{ pageTitle }}</h1>
+        <div class="main-total">{{ pageCount }}</div>
       </div>
 
-      <button v-if="!props.showDeletedOnly && !props.showFavoritesOnly && !props.showTagsOnly" class="icon-button"
-        title="新建日记" @click="emit('newEntry')">
+      <button v-if="!props.showDeletedOnly" class="new-bubble" title="新建日记" @click="emit('newEntry')">
         ＋
       </button>
     </header>
 
-    <div v-if="!props.showDeletedOnly && !props.showTagsOnly" class="search-container">
+    <div v-if="!props.showDeletedOnly" class="search-container">
       <div class="search-field">
-        <span class="search-icon">⌕</span>
+        <span class="search-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.6-3.6" />
+          </svg>
+        </span>
 
-        <input ref="searchInput" :value="searchText" type="text" placeholder="搜索标题、正文、标签" @input="
-          emit(
-            'update:searchText',
-            ($event.target as HTMLInputElement).value,
-          )
-          " />
+        <input ref="searchInput" :value="searchText" type="text" placeholder="搜索标题、正文、标签"
+          @input="emit('update:searchText', ($event.target as HTMLInputElement).value)" />
 
         <kbd v-if="!searchText">Ctrl K</kbd>
 
@@ -194,40 +128,27 @@ defineExpose({
       </div>
     </div>
 
-    <div class="entry-scroll">
-
+    <div class="main-scroll">
       <!-- 最近删除 -->
-      <section v-if="props.showDeletedOnly" class="deleted-entry-list">
-        <div v-for="entry in props.deletedEntries" :key="entry.id" class="entry-card"
+      <section v-if="props.showDeletedOnly" class="bubble-grid">
+        <button v-for="entry in props.deletedEntries" :key="entry.id" class="bubble deleted"
           :class="{ selected: props.selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-          <div class="entry-card-top">
-            <span class="entry-date">
-              最后编辑于 {{ formatListDate(entry.updatedAt) }}
+          <div class="bubble-top">
+            <span class="bubble-date">移除于 {{ formatDeletedDate(entry.deletedAt) }}</span>
+
+            <span v-if="entry.deletedAt" class="bubble-hint">
+              还剩 {{ getRemainingDays(entry.deletedAt) }} 天
             </span>
-
-            <div class="deleted-info">
-              <span class="deleted-date">
-                移除于 {{ formatDeletedDate(entry.deletedAt) }}
-              </span>
-
-              <span v-if="entry.deletedAt" class="remaining-days">
-                · 还剩{{ getRemainingDays(entry.deletedAt) }}天
-              </span>
-
-              <span v-if="entry.favorite" class="favorite-mark">
-                ★
-              </span>
-            </div>
           </div>
 
-          <div class="entry-card-title">
+          <div class="bubble-title">
             {{ entry.title || '无标题' }}
           </div>
 
-          <div class="entry-card-preview">
-            {{ entry.content.replace(/\n/g, ' ').slice(0, 82) || '暂无内容' }}
+          <div class="bubble-preview">
+            {{ previewOf(entry) }}
           </div>
-        </div>
+        </button>
 
         <div v-if="props.deletedEntries.length === 0" class="no-results">
           <div class="no-results-icon"><TrashIcon /></div>
@@ -236,235 +157,164 @@ defineExpose({
         </div>
       </section>
 
-      <!-- 标签列表视图 -->
-      <section v-if="showTagList" class="tag-list">
-        <div v-for="tag in props.tags" :key="tag.id" class="tag-card">
-          <!-- 重命名中 -->
-          <template v-if="renamingTagId === tag.id">
-            <input :ref="setRenameInput" v-model="renameValue" class="tag-rename-input" type="text"
-              placeholder="标签名" @keydown.enter="commitRename(tag)" @keydown.esc="cancelRename" />
-
-            <button class="tag-action confirm" title="保存" @click="commitRename(tag)">
-              ✓
-            </button>
-
-            <button class="tag-action" title="取消" @click="cancelRename">
-              ×
-            </button>
-          </template>
-
-          <!-- 删除确认中 -->
-          <template v-else-if="deletingTagId === tag.id">
-            <span class="tag-delete-label">删除「{{ tag.name }}」？</span>
-
-            <button class="tag-action danger" title="确认删除" @click="commitDelete(tag)">
-              删除
-            </button>
-
-            <button class="tag-action" title="取消" @click="cancelDelete">
-              取消
-            </button>
-          </template>
-
-          <!-- 正常显示 -->
-          <template v-else>
-            <button class="tag-card-main" @click="emit('selectTag', tag.id)">
-              <span class="tag-icon">#</span>
-              <span class="tag-name">{{ tag.name }}</span>
-              <span class="tag-count">{{ tag.count }}</span>
-            </button>
-
-            <div class="tag-card-actions">
-              <button class="tag-action" title="重命名标签" @click="startRename(tag)">
-                ✎
-              </button>
-
-              <button class="tag-action danger" title="删除标签" @click="startDelete(tag)">
-                <TrashIcon />
-              </button>
-            </div>
-          </template>
-        </div>
-
-        <div v-if="renameError" class="tag-rename-error">
-          {{ renameError }}
-        </div>
-
-        <div v-if="props.tags.length === 0" class="no-results">
-          <div class="no-results-icon"><TagIcon /></div>
-          <div>暂无标签</div>
-          <small>在日记编辑器中添加标签后会显示在这里</small>
-        </div>
-      </section>
-
-      <!-- 已选中具体标签：返回按钮 + 该标签下的日记 -->
-      <template v-if="showTaggedEntries">
-        <button class="tag-back" @click="emit('backToTags')">
-          ← 所有标签
-        </button>
-      </template>
-
       <!-- 今天 -->
-      <section v-if="!props.showDeletedOnly && !showTagList && todayEntries.length" class="entry-group">
-        <div class="group-title">今天</div>
+      <template v-if="!props.showDeletedOnly">
+        <section v-if="todayEntries.length" class="bubble-group">
+          <div class="group-title">今天</div>
 
-        <button v-for="entry in todayEntries" :key="entry.id" class="entry-card"
-          :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-          <div class="entry-card-top">
-            <span class="entry-date">
-              {{ formatListDate(entry.updatedAt) }}
-            </span>
+          <div class="bubble-grid">
+            <button v-for="entry in todayEntries" :key="entry.id" class="bubble"
+              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
+              <div class="bubble-top">
+                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
+                <span v-if="entry.favorite" class="bubble-star">★</span>
+              </div>
 
-            <span v-if="entry.favorite" class="favorite-mark">
-              ★
-            </span>
+              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
+              <div class="bubble-preview">{{ previewOf(entry) }}</div>
+
+              <div v-if="entry.tags.length" class="bubble-tags">
+                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
+                  #{{ tag.name }}
+                </span>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="yesterdayEntries.length" class="bubble-group">
+          <div class="group-title">昨天</div>
+
+          <div class="bubble-grid">
+            <button v-for="entry in yesterdayEntries" :key="entry.id" class="bubble"
+              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
+              <div class="bubble-top">
+                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
+                <span v-if="entry.favorite" class="bubble-star">★</span>
+              </div>
+
+              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
+              <div class="bubble-preview">{{ previewOf(entry) }}</div>
+
+              <div v-if="entry.tags.length" class="bubble-tags">
+                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
+                  #{{ tag.name }}
+                </span>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="olderEntries.length" class="bubble-group">
+          <div class="group-title">更早</div>
+
+          <div class="bubble-grid">
+            <button v-for="entry in olderEntries" :key="entry.id" class="bubble"
+              :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
+              <div class="bubble-top">
+                <span class="bubble-date">{{ formatListDate(entry.updatedAt) }}</span>
+                <span v-if="entry.favorite" class="bubble-star">★</span>
+              </div>
+
+              <div class="bubble-title">{{ entry.title || '无标题' }}</div>
+              <div class="bubble-preview">{{ previewOf(entry) }}</div>
+
+              <div v-if="entry.tags.length" class="bubble-tags">
+                <span v-for="tag in entry.tags.slice(0, 3)" :key="tag.id" class="bubble-tag">
+                  #{{ tag.name }}
+                </span>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <!-- 空状态 -->
+        <div v-if="filteredEntries.length === 0" class="no-results">
+          <div class="no-results-icon">
+            <TagIcon v-if="props.selectedTagId !== null" />
+            <span v-else>⌕</span>
           </div>
 
-          <div class="entry-card-title">
-            {{ entry.title || '无标题' }}
-          </div>
+          <div>{{ props.selectedTagId !== null ? '该标签下暂无日记' : '没有找到日记' }}</div>
 
-          <div class="entry-card-preview">
+          <small>
             {{
-              entry.content.replace(/\n/g, ' ').slice(0, 82) ||
-              '暂无内容'
+              props.selectedTagId !== null
+                ? '给日记添加这个标签后就会显示在这里'
+                : '试试其他搜索关键词'
             }}
-          </div>
-        </button>
-      </section>
-
-      <!-- 昨天 -->
-      <section v-if="!props.showDeletedOnly && !showTagList && yesterdayEntries.length" class="entry-group">
-        <div class="group-title">昨天</div>
-
-        <button v-for="entry in yesterdayEntries" :key="entry.id" class="entry-card"
-          :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-          <div class="entry-card-top">
-            <span class="entry-date">
-              {{ formatListDate(entry.updatedAt) }}
-            </span>
-
-            <span v-if="entry.favorite" class="favorite-mark">
-              ★
-            </span>
-          </div>
-
-          <div class="entry-card-title">
-            {{ entry.title || '无标题' }}
-          </div>
-
-          <div class="entry-card-preview">
-            {{
-              entry.content.replace(/\n/g, ' ').slice(0, 82) ||
-              '暂无内容'
-            }}
-          </div>
-        </button>
-      </section>
-
-      <!-- 更早 -->
-      <section v-if="!props.showDeletedOnly && !showTagList && olderEntries.length" class="entry-group">
-        <div class="group-title">更早</div>
-
-        <button v-for="entry in olderEntries" :key="entry.id" class="entry-card"
-          :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
-          <div class="entry-card-top">
-            <span class="entry-date">
-              {{ formatListDate(entry.updatedAt) }}
-            </span>
-
-            <span v-if="entry.favorite" class="favorite-mark">
-              ★
-            </span>
-          </div>
-
-          <div class="entry-card-title">
-            {{ entry.title || '无标题' }}
-          </div>
-
-          <div class="entry-card-preview">
-            {{
-              entry.content.replace(/\n/g, ' ').slice(0, 82) ||
-              '暂无内容'
-            }}
-          </div>
-        </button>
-      </section>
-
-      <!-- 选中标签下没有日记 -->
-      <div v-if="
-        showTaggedEntries &&
-        filteredEntries.length === 0
-      " class="no-results">
-        <div class="no-results-icon">#</div>
-        <div>该标签下暂无日记</div>
-        <small>给日记添加这个标签后就会显示在这里</small>
-      </div>
-
-      <!-- 没有搜索结果 -->
-      <div v-if="
-        !props.showDeletedOnly &&
-        !showTagList &&
-        !showTaggedEntries &&
-        filteredEntries.length === 0
-      " class="no-results">
-        <div class="no-results-icon">⌕</div>
-        <div>没有找到日记</div>
-        <small>试试其他搜索关键词</small>
-      </div>
+          </small>
+        </div>
+      </template>
     </div>
   </section>
 </template>
 
 <style scoped>
-.entry-panel {
-  width: 310px;
-  flex-shrink: 0;
+.main-panel {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border-right: 1px solid #e5e5e7;
+  background: #f7f6fb;
 }
 
-.entry-header {
-  height: 86px;
+/* ===== 头部 ===== */
+.main-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 20px 26px 10px;
+}
+
+.main-heading {
+  min-width: 0;
+}
+
+.main-header h1 {
+  margin: 0;
+  overflow: hidden;
+  color: #1d1d1f;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.main-total {
+  margin-top: 3px;
+  color: #8e8e93;
+  font-size: 11.5px;
+}
+
+.new-bubble {
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 18px 18px 9px;
-}
-
-.entry-header h1 {
-  margin: 0;
-  font-size: 25px;
-  font-weight: 700;
-  letter-spacing: -0.7px;
-}
-
-.entry-total {
-  margin-top: 4px;
-  color: #8e8e93;
-  font-size: 11px;
-}
-
-.icon-button {
-  width: 34px;
-  height: 34px;
+  justify-content: center;
   border: none;
-  border-radius: 9px;
-  background: #f2f2f7;
-  color: #333;
+  border-radius: 50%;
+  background: #efedf8;
+  color: #6f5ce8;
   font-size: 19px;
+  line-height: 1;
   cursor: pointer;
+  transition: transform 0.15s, background 0.15s;
 }
 
-.icon-button:hover {
-  background: #e7e7ec;
+.new-bubble:hover {
+  background: #e4dff5;
+  transform: scale(1.05);
 }
 
+/* ===== 搜索 ===== */
 .search-container {
-  padding: 0 13px 11px;
+  padding: 0 26px 12px;
 }
 
 .search-field {
@@ -472,15 +322,26 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 9px;
-  border-radius: 8px;
-  background: #f2f2f7;
+  padding: 0 11px;
+  border: 1px solid #e8e8ee;
+  border-radius: 10px;
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.search-field:focus-within {
+  border-color: #c9bffa;
+  box-shadow: 0 0 0 3px rgba(111, 92, 232, 0.12);
 }
 
 .search-icon {
-  color: #8e8e93;
-  font-size: 19px;
-  line-height: 1;
+  display: flex;
+  color: #9a94ad;
+}
+
+.search-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .search-field input {
@@ -494,352 +355,182 @@ defineExpose({
 }
 
 .search-field input::placeholder {
-  color: #9a9a9f;
+  color: #a9a4b8;
 }
 
 .search-field kbd {
-  color: #999;
+  color: #b3aec4;
   font-size: 9px;
   white-space: nowrap;
 }
 
 .clear-search {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: #b8b8bd;
-  color: white;
+  background: #c8c4d6;
+  color: #fff;
+  font-size: 11px;
   line-height: 16px;
   cursor: pointer;
 }
 
-.entry-scroll {
+/* ===== 滚动区 ===== */
+.main-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 8px 20px;
+  padding: 2px 26px 26px;
 }
 
-.entry-scroll::-webkit-scrollbar {
-  width: 5px;
+.main-scroll::-webkit-scrollbar {
+  width: 7px;
 }
 
-.entry-scroll::-webkit-scrollbar-thumb {
+.main-scroll::-webkit-scrollbar-thumb {
   border-radius: 10px;
-  background: #d2d2d7;
+  background: #dedbea;
 }
 
-.entry-group {
-  margin-bottom: 17px;
+/* ===== 分组 ===== */
+.bubble-group {
+  margin-bottom: 20px;
 }
 
 .group-title {
-  padding: 6px 11px 7px;
-  color: #8e8e93;
-  font-size: 11px;
+  padding: 6px 2px 9px;
+  color: #9a94ad;
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.4px;
 }
 
-.entry-card {
-  width: 100%;
-  display: block;
-  padding: 12px 12px 11px;
-  margin-bottom: 3px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-
-.entry-card:hover {
-  background: #f5f5f7;
-}
-
-.entry-card.selected {
-  background: #e8e8ed;
-}
-
-.entry-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.entry-date {
-  color: #8e8e93;
-  font-size: 10px;
-}
-
-.favorite-mark {
-  color: #777;
-  font-size: 11px;
-}
-
-.entry-card-title {
-  margin-top: 4px;
-  overflow: hidden;
-  color: #1d1d1f;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.entry-card-preview {
-  margin-top: 4px;
-  overflow: hidden;
-  color: #8e8e93;
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* ================================
-   标签视图
-================================ */
-
-.tag-back {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  padding: 8px 11px;
-  margin-bottom: 4px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: #6d6d72;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.tag-back:hover {
-  background: #f5f5f7;
-}
-
-.tag-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.tag-card {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: 9px;
-}
-
-.tag-card:hover {
-  background: #f5f5f7;
-}
-
-.tag-card-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
+/* ===== 气泡格子 ===== */
+.bubble-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 10px;
-  padding: 9px 6px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
+}
+
+.bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 14px;
+  border: 1px solid #eeecf4;
+  border-radius: 16px;
+  background: #fff;
   text-align: left;
   cursor: pointer;
+  box-shadow: 0 1px 3px rgba(28, 24, 51, 0.04);
+  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
-.tag-card-actions {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.15s;
+.bubble:hover {
+  border-color: #e3def6;
+  box-shadow: 0 6px 16px rgba(28, 24, 51, 0.08);
+  transform: translateY(-1px);
 }
 
-.tag-card:hover .tag-card-actions {
-  opacity: 1;
+.bubble.selected {
+  border-color: #b9aaf9;
+  box-shadow: 0 8px 22px rgba(111, 92, 232, 0.18);
 }
 
-.tag-action {
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: #8e8e93;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.tag-action:hover {
-  background: #e8e8ed;
-  color: #1d1d1f;
-}
-
-.tag-action.danger:hover {
-  background: #fdecec;
-  color: #c0392b;
-}
-
-.tag-action.confirm:hover {
-  background: #e7f4ea;
-  color: #2f6b3a;
-}
-
-.tag-rename-input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid #c7c7cc;
-  border-radius: 7px;
-  outline: none;
-  background: #fff;
-  color: #1d1d1f;
-  font-size: 13px;
-}
-
-.tag-delete-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  padding-left: 4px;
-  color: #c0392b;
-  font-size: 12px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.tag-rename-error {
-  padding: 4px 12px;
-  color: #c0392b;
-  font-size: 11px;
-}
-
-.tag-icon {
-  width: 20px;
-  color: #8e8e93;
-  font-size: 15px;
-  text-align: center;
-}
-
-.tag-name {
-  flex: 1;
-  overflow: hidden;
-  color: #1d1d1f;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.tag-count {
-  color: #999;
-  font-size: 11px;
-}
-
-/* ================================
-   最近删除
-================================ */
-
-.deleted-entry-list .entry-card {
-  padding: 13px 12px 12px;
-  margin-bottom: 5px;
-  border: 1px solid transparent;
-}
-
-/* 第一行：最后编辑 + 删除信息 */
-.deleted-entry-list .entry-card-top {
-  width: 100%;
+.bubble-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 17px;
-  margin-bottom: 5px;
+  gap: 8px;
 }
 
-.deleted-entry-list .entry-date {
-  color: #8e8e93;
+.bubble-date {
+  color: #9a94ad;
   font-size: 10px;
   white-space: nowrap;
 }
 
-.deleted-info {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 3px;
-  min-width: 0;
-  color: #a1a1a6;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.deleted-date {
-  color: #8e8e93;
-}
-
-.remaining-days {
-  color: #a1a1a6;
-}
-
-.deleted-entry-list .favorite-mark {
-  margin-left: 5px;
-  color: #777;
+.bubble-star {
+  color: #ffb02e;
   font-size: 11px;
   line-height: 1;
 }
 
-/* 标题 */
-.deleted-entry-list .entry-card-title {
-  margin-top: 0;
-  margin-bottom: 3px;
+.bubble-hint {
+  color: #b3aec4;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.bubble-title {
+  overflow: hidden;
   color: #1d1d1f;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-/* 内容预览 */
-.deleted-entry-list .entry-card-preview {
-  margin-top: 0;
-  color: #8e8e93;
-  font-size: 11px;
-  line-height: 1.45;
+.bubble-preview {
+  overflow: hidden;
+  color: #8e8a9c;
+  font-size: 11.5px;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
-/* 回收站为空 */
-.deleted-entry-list .no-results {
-  padding-top: 75px;
+.bubble-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
 }
 
+.bubble-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eceaf6;
+  color: #7a6fa8;
+  font-size: 9.5px;
+}
+
+.bubble.selected .bubble-tag {
+  background: #f2effb;
+  color: #6f5ce8;
+}
+
+/* ===== 空状态 ===== */
 .no-results {
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 75px;
-  color: #777;
+  padding: 72px 0;
+  color: #8e8a9c;
   font-size: 13px;
   text-align: center;
 }
 
 .no-results-icon {
   margin-bottom: 12px;
-  color: #aaa;
-  font-size: 28px;
+  color: #b9b4c9;
+  font-size: 30px;
+}
+
+.no-results-icon svg {
+  width: 28px;
+  height: 28px;
 }
 
 .no-results small {
   margin-top: 5px;
-  color: #aaa;
+  color: #b3aec4;
   font-size: 11px;
 }
 </style>

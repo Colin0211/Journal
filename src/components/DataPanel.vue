@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { parseAppleJournalEntry, type AppleJournalEntry } from '../utils/appleJournal'
 
 const emit = defineEmits<{
   close: []
@@ -122,6 +123,68 @@ const backupDatabase = async () => {
     busy.value = false
   }
 }
+
+// 导入 Apple 手记导出内容
+const importAppleJournal = async (kind: 'zip' | 'folder') => {
+  if (busy.value) {
+    return
+  }
+
+  busy.value = true
+  message.value = ''
+
+  try {
+    const picked = await window.electronAPI.pickAppleJournal(kind)
+
+    if (picked.canceled) {
+      return
+    }
+
+    if (!picked.success) {
+      setMessage(picked.error ?? '读取导出文件失败', 'error')
+      return
+    }
+
+    const rawEntries = picked.entries ?? []
+
+    if (rawEntries.length === 0) {
+      setMessage('在导出内容里没有找到手记条目', 'error')
+      return
+    }
+
+    const parsed = rawEntries
+      .map((item) => parseAppleJournalEntry(item.html, item.name, item.mtime))
+      .filter((item): item is AppleJournalEntry => item !== null)
+
+    if (parsed.length === 0) {
+      setMessage('找到了文件，但没能解析出任何手记内容', 'error')
+      return
+    }
+
+    const result = await window.electronAPI.importEntries(
+      parsed.map((item) => ({
+        title: item.title,
+        content: item.content,
+        created_at: new Date(item.createdAt).toISOString(),
+        updated_at: new Date(item.updatedAt).toISOString(),
+      })),
+    )
+
+    if (!result.success) {
+      setMessage(result.error ?? '导入失败', 'error')
+      return
+    }
+
+    setMessage(
+      `已从 Apple 手记导入 ${result.count ?? 0} 篇日记（共识别 ${parsed.length} 篇）`,
+    )
+    emit('imported')
+  } catch (error) {
+    setMessage(`导入失败：${(error as Error).message}`, 'error')
+  } finally {
+    busy.value = false
+  }
+}
 </script>
 
 <template>
@@ -174,6 +237,31 @@ const backupDatabase = async () => {
             <button class="data-button" :disabled="busy" @click="importJson">
               <span class="data-button-title">从 JSON 备份导入</span>
               <span class="data-button-desc">重复导入同一份备份会产生重复日记</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 从 Apple 手记导入 -->
+        <section class="data-group">
+          <h3>从 Apple 手记导入</h3>
+
+          <p class="data-desc">
+            支持 iPhone「设置 › App › 手记 › 导出所有手记」得到的
+            <code>AppleJournalEntries.zip</code>，或解压后的文件夹
+            （内含 <code>entries</code> 日记与 <code>resources</code> 媒体）。
+            日记的<strong>日期与标题取自文件名</strong>
+            （如 <code>2024-01-20_标题.html</code>），导入后<strong>追加</strong>到现有日记。
+          </p>
+
+          <div class="data-actions">
+            <button class="data-button" :disabled="busy" @click="importAppleJournal('zip')">
+              <span class="data-button-title">导入 Apple 手记（.zip）</span>
+              <span class="data-button-desc">直接选择导出得到的 AppleJournalEntries.zip</span>
+            </button>
+
+            <button class="data-button" :disabled="busy" @click="importAppleJournal('folder')">
+              <span class="data-button-title">导入 Apple 手记（已解压文件夹）</span>
+              <span class="data-button-desc">选择解压后的文件夹（内含 entries 与 resources）</span>
             </button>
           </div>
         </section>

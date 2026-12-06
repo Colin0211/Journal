@@ -107,4 +107,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   backupDatabase: () => {
     return ipcRenderer.invoke('data:backupDatabase')
   },
+
+  // 选择并读取 Apple 手记导出内容
+  pickAppleJournal: (kind) => {
+    return ipcRenderer.invoke('data:pickAppleJournal', kind)
+  },
+
+  // 批量导入已解析好的外部日记
+  importEntries: (list) => {
+    return ipcRenderer.invoke('data:importEntries', list)
+  },
 })
