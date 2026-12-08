@@ -42,6 +42,8 @@ const {
   renameCategory,
   deleteCategory,
   setEntryCategory,
+  addImages,
+  removeImage,
   isEditing,
   startEditing,
   toggleEditing,
@@ -151,7 +153,6 @@ const handleSetCategory = async (categoryId: number | null) => {
 const handleCreateCategory = async (name: string) => {
   await createCategory(name)
 }
-
 const handleRenameCategory = async (id: number, name: string) => {
   await renameCategory(id, name)
 }
@@ -164,6 +165,27 @@ const handleDeleteCategory = async (id: number) => {
 const handleImported = async () => {
   await loadEntries()
   await loadCategories()
+}
+
+// 给当前日记添加 / 移除图片
+const handleAddImage = async () => {
+  const entry = selectedEntry.value
+
+  if (!entry) {
+    return
+  }
+
+  await addImages(entry.id)
+}
+
+const handleRemoveImage = async (imageId: number) => {
+  const entry = selectedEntry.value
+
+  if (!entry) {
+    return
+  }
+
+  await removeImage(entry.id, imageId)
 }
 
 // 删除当前日记后回到列表
@@ -239,7 +261,7 @@ onMounted(async () => {
       :is-editing="isEditing" :categories="categories" @back="backToList" @toggle-favorite="toggleFavorite"
       @delete="handleDeleteCurrent" @restore="handleRestore" @toggle-edit="toggleEditing"
       @permanently-delete="handlePermanentDelete" @content-change="handleContentChange" @new-entry="newEntry"
-      @set-category="handleSetCategory" />
+      @set-category="handleSetCategory" @add-image="handleAddImage" @remove-image="handleRemoveImage" />
 
     <!-- 数据与备份面板 -->
     <DataPanel v-if="showSettings" @close="showSettings = false" @imported="handleImported" />

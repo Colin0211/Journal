@@ -5,6 +5,12 @@ export interface Category {
     name: string
 }
 
+export interface JournalImage {
+    id: number
+    url: string
+    kind: 'image' | 'video'
+}
+
 export interface JournalEntry {
     id: number
     title: string
@@ -14,6 +20,7 @@ export interface JournalEntry {
     favorite: boolean
     deletedAt: number | null
     categoryId: number | null
+    images: JournalImage[]
 }
 
 export function useJournal() {
@@ -246,6 +253,7 @@ export function useJournal() {
                 ? new Date(journal.deleted_at).getTime()
                 : null,
             categoryId: journal.category_id ?? null,
+            images: [],
         }
     }
 
@@ -254,7 +262,39 @@ export function useJournal() {
         try {
             const journals = await window.electronAPI.listJournals()
 
-            entries.value = journals.map(convertJournal)
+            // 一次性加载所有图片，避免逐条查询
+            let imageRows: {
+                id: number
+                journal_id: number
+                filename: string
+                kind: string
+            }[] = []
+
+            try {
+                imageRows = await window.electronAPI.listAllJournalImages()
+            } catch (error) {
+                console.warn('加载图片失败：', error)
+            }
+
+            const imageMap = new Map<
+                number,
+                { id: number; url: string; kind: 'image' | 'video' }[]
+            >()
+
+            for (const row of imageRows) {
+                const list = imageMap.get(row.journal_id) ?? []
+                list.push({
+                    id: row.id,
+                    url: `journal-image://local/${row.filename}`,
+                    kind: row.kind === 'video' ? 'video' : 'image',
+                })
+                imageMap.set(row.journal_id, list)
+            }
+
+            entries.value = journals.map((journal) => ({
+                ...convertJournal(journal),
+                images: imageMap.get(journal.id) ?? [],
+            }))
 
             selectedId.value = entries.value[0]?.id ?? null
             saveStatus.value = 'saved'
@@ -308,6 +348,7 @@ export function useJournal() {
             favorite: Boolean(journal.favorite),
             deletedAt: null,
             categoryId,
+            images: [],
         }
     }
 
@@ -619,6 +660,69 @@ export function useJournal() {
         }
     }
 
+    // ===== 图片 =====
+
+    // 为某篇日记添加图片
+    const addImages = async (journalId: number) => {
+        try {
+            const result =
+                await window.electronAPI.pickJournalImages(journalId)
+
+            if (!result.success) {
+                return result
+            }
+
+            const entry =
+                entries.value.find((item) => item.id === journalId) ??
+                deletedEntries.value.find((item) => item.id === journalId)
+
+            if (entry) {
+                entry.images = [
+                    ...entry.images,
+                    ...result.images.map((row) => ({
+                        id: row.id,
+                        url: `journal-image://local/${row.filename}`,
+                        kind: (row.kind === 'video' ? 'video' : 'image') as
+                            | 'image'
+                            | 'video',
+                    })),
+                ]
+            }
+
+            return result
+        } catch (error) {
+            console.error('添加图片失败：', error)
+            return { success: false, images: [] }
+        }
+    }
+
+    // 删除某张图片
+    const removeImage = async (journalId: number, imageId: number) => {
+        try {
+            const result =
+                await window.electronAPI.removeJournalImage(imageId)
+
+            if (!result.success) {
+                return false
+            }
+
+            const entry =
+                entries.value.find((item) => item.id === journalId) ??
+                deletedEntries.value.find((item) => item.id === journalId)
+
+            if (entry) {
+                entry.images = entry.images.filter(
+                    (image) => image.id !== imageId,
+                )
+            }
+
+            return true
+        } catch (error) {
+            console.error('删除图片失败：', error)
+            return false
+        }
+    }
+
     // 更新日记条目
     const updateEntry = async (
         id: number,
@@ -805,5 +909,7 @@ export function useJournal() {
         renameCategory,
         deleteCategory,
         setEntryCategory,
+        addImages,
+        removeImage,
     }
 }

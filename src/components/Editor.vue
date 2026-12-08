@@ -23,6 +23,8 @@ const emit = defineEmits<{
   toggleEdit: []
   back: []
   setCategory: [categoryId: number | null]
+  addImage: []
+  removeImage: [imageId: number]
 }>()
 
 // 保存状态文案
@@ -206,6 +208,26 @@ const formatDeleteDate = (timestamp: number | null) => {
           此日记已移至最近删除，将于
           {{ formatDeleteDate(props.entry.deletedAt) }}
           自动永久删除
+        </div>
+
+        <!-- 图片 -->
+        <div v-if="props.entry.images.length > 0 || !props.isDeleted" class="gallery">
+          <div v-for="(image, index) in props.entry.images" :key="image.id" class="gallery-item"
+            :class="{ featured: index === 0 && props.entry.images.length >= 3 }">
+            <video v-if="image.kind === 'video'" :src="image.url" class="gallery-video" controls
+              preload="metadata"></video>
+
+            <img v-else :src="image.url" alt="" loading="lazy" />
+
+            <button v-if="!props.isDeleted" class="gallery-remove" title="移除"
+              @click="emit('removeImage', image.id)">
+              ×
+            </button>
+          </div>
+
+          <button v-if="!props.isDeleted" class="gallery-add" title="添加图片或视频" @click="emit('addImage')">
+            ＋
+          </button>
         </div>
 
         <input :value="props.entry.title" class="document-title" type="text" placeholder="无标题"
@@ -729,6 +751,88 @@ const formatDeleteDate = (timestamp: number | null) => {
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.9px;
+}
+
+/* ===== 图片网格 ===== */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.gallery-item {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  background: #f4f2fb;
+}
+
+.gallery-item.featured {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.gallery-item img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.gallery-video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #0d0b16;
+}
+
+.gallery-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.gallery-item:hover .gallery-remove {
+  opacity: 1;
+}
+
+.gallery-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  border: 1.5px dashed #d8d2ee;
+  border-radius: 14px;
+  background: #faf9fe;
+  color: #a9a4b8;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.gallery-add:hover {
+  background: #f3f0fd;
+  border-color: #b9aaf9;
+  color: #6f5ce8;
 }
 
 .document-title::placeholder {

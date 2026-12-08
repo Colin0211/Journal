@@ -133,6 +133,32 @@ function initDatabase() {
       FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
     )
   `)
+
+  // 创建日记媒体表（文件存放在 userData/images，这里只存文件名与类型）
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS journal_images (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      journal_id INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'image',
+      created_at TEXT,
+      FOREIGN KEY (journal_id) REFERENCES journals(id) ON DELETE CASCADE
+    )
+  `)
+
+  // 兼容旧库：补充 kind 字段（image / video）
+  const imageColumns = db.prepare(`PRAGMA table_info(journal_images)`).all()
+
+  const hasKind = imageColumns.some((column) => column.name === 'kind')
+
+  if (!hasKind) {
+    db.exec(`
+      ALTER TABLE journal_images
+      ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'
+    `)
+
+    console.log('SQLite: added journal_images.kind column')
+  }
 }
 
 // 获取数据库实例
@@ -582,6 +608,11 @@ function importJournals(list) {
     VALUES (?, ?)
   `)
 
+  const insertImage = db.prepare(`
+    INSERT INTO journal_images (journal_id, filename, kind, created_at)
+    VALUES (?, ?, ?, ?)
+  `)
+
   const run = db.transaction((items) => {
     const now = new Date().toISOString()
 
@@ -599,6 +630,24 @@ function importJournals(list) {
       )
 
       const journalId = result.lastInsertRowid
+
+      // 导入时携带的媒体（文件名已保存到 images 目录）
+      const mediaItems = Array.isArray(item.media) ? item.media : []
+
+      for (const media of mediaItems) {
+        const filename = String(media?.filename ?? '').trim()
+
+        if (!filename) {
+          continue
+        }
+
+        insertImage.run(
+          journalId,
+          filename,
+          media?.kind === 'video' ? 'video' : 'image',
+          now,
+        )
+      }
 
       const tagNames = Array.isArray(item.tags) ? item.tags : []
 
@@ -737,6 +786,68 @@ function setJournalCategory(journalId, categoryId) {
   return { success: result.changes > 0 }
 }
 
+// ================================
+// 日记图片
+// ================================
+
+// 获取某篇日记的所有媒体
+function getJournalImages(journalId) {
+  const db = getDatabase()
+
+  return db.prepare(`
+    SELECT id, journal_id, filename, kind
+    FROM journal_images
+    WHERE journal_id = ?
+    ORDER BY id ASC
+  `).all(journalId)
+}
+
+// 获取所有日记的媒体（启动时一次性加载）
+function getAllJournalImages() {
+  const db = getDatabase()
+
+  return db.prepare(`
+    SELECT id, journal_id, filename, kind
+    FROM journal_images
+    ORDER BY id ASC
+  `).all()
+}
+
+// 新增媒体记录
+function addJournalImage(journalId, filename, kind = 'image') {
+  const db = getDatabase()
+
+  const result = db.prepare(`
+    INSERT INTO journal_images (journal_id, filename, kind, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(journalId, filename, kind, new Date().toISOString())
+
+  return {
+    id: result.lastInsertRowid,
+    journal_id: journalId,
+    filename,
+    kind,
+  }
+}
+
+// 删除图片记录，返回被删除的文件名
+function removeJournalImage(id) {
+  const db = getDatabase()
+
+  const row = db.prepare(`
+    SELECT filename FROM journal_images WHERE id = ?
+  `).get(id)
+
+  const result = db.prepare(`
+    DELETE FROM journal_images WHERE id = ?
+  `).run(id)
+
+  return {
+    success: result.changes > 0,
+    filename: row?.filename ?? null,
+  }
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -763,4 +874,8 @@ module.exports = {
   renameCategory,
   deleteCategory,
   setJournalCategory,
+  getJournalImages,
+  getAllJournalImages,
+  addJournalImage,
+  removeJournalImage,
 }

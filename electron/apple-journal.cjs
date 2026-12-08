@@ -30,15 +30,109 @@ function normalizeEntryPath(name) {
   return String(name).replace(/\\/g, '/')
 }
 
-// 判断是否为手记条目文件（跳过 index.html）
-function isJournalEntryFile(name) {
-  const lower = normalizeEntryPath(name).toLowerCase()
+// 取路径最后一段（小写）
+function entryBaseName(name) {
+  const parts = normalizeEntryPath(name).split('/')
 
-  if (lower === 'index.html' || lower.endsWith('/index.html')) {
+  return (parts[parts.length - 1] ?? '').toLowerCase()
+}
+
+// 判断是否为手记条目文件（跳过 index.html 与 macOS 元数据文件）
+function isJournalEntryFile(name) {
+  const base = entryBaseName(name)
+
+  // 跳过 macOS 的 AppleDouble 文件（._xxx）和 .DS_Store
+  if (base.startsWith('._') || base === '.ds_store') {
     return false
   }
 
-  return lower.endsWith('.html') || lower.endsWith('.htm')
+  if (base === 'index.html') {
+    return false
+  }
+
+  return base.endsWith('.html') || base.endsWith('.htm')
+}
+
+// 支持的图片扩展名（HEIC 会在导入时转码成 JPEG）
+const IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.avif',
+  '.heic',
+  '.heif',
+])
+
+function isImageFile(name) {
+  const base = String(name).toLowerCase()
+
+  // 跳过 macOS 的 AppleDouble 元数据文件（._xxx.jpeg 之类）
+  if (base.split(/[\\/]/).pop()?.startsWith('._')) {
+    return false
+  }
+
+  return IMAGE_EXTENSIONS.has(path.extname(base))
+}
+
+// 支持的视频扩展名
+const VIDEO_EXTENSIONS = new Set(['.mov', '.mp4', '.m4v', '.webm'])
+
+function isVideoFile(name) {
+  const base = String(name).toLowerCase()
+
+  if (base.split(/[\\/]/).pop()?.startsWith('._')) {
+    return false
+  }
+
+  return VIDEO_EXTENSIONS.has(path.extname(base))
+}
+
+function isMediaFile(name) {
+  return isImageFile(name) || isVideoFile(name)
+}
+
+// 媒体类型
+function mediaKindOf(name) {
+  return isVideoFile(name) ? 'video' : 'image'
+}
+
+// 取出 HTML 里所有媒体引用（img / video / source）
+function extractMediaSrcs(html) {
+  const srcs = new Set()
+  const re =
+    /<(?:img|video|source)\b[^>]*?\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi
+
+  let match
+
+  while ((match = re.exec(html)) !== null) {
+    const value = match[1] ?? match[2]
+
+    if (value) {
+      srcs.add(value)
+    }
+  }
+
+  return Array.from(srcs)
+}
+
+// 从 src 里取出文件名（去掉路径、查询串并解码）
+function imageBasename(src) {
+  const cleaned = String(src).split(/[?#]/)[0]
+
+  let decoded = cleaned
+
+  try {
+    decoded = decodeURIComponent(cleaned)
+  } catch {
+    // 保持原样
+  }
+
+  const parts = decoded.split(/[\\/]/)
+
+  return parts[parts.length - 1] ?? ''
 }
 
 // 读取 ZIP 中央目录
@@ -146,6 +240,23 @@ function collectEntriesFromZip(buffer) {
     return lower.startsWith('entries/') || lower.includes('/entries/')
   }
 
+  // 建立「图片文件名 -> ZIP 条目」索引（resources 里的媒体）
+  const imageIndex = new Map()
+
+  for (const entry of allEntries) {
+    const base = normalizeEntryPath(entry.name).split('/').pop() ?? ''
+
+    if (!isMediaFile(base)) {
+      continue
+    }
+
+    const key = base.toLowerCase()
+
+    if (!imageIndex.has(key)) {
+      imageIndex.set(key, entry)
+    }
+  }
+
   const result = []
 
   for (const entry of allEntries) {
@@ -165,10 +276,33 @@ function collectEntriesFromZip(buffer) {
         continue
       }
 
+      // 取出这篇日记引用到的媒体
+      const images = []
+
+      for (const src of extractMediaSrcs(html)) {
+        const base = imageBasename(src)
+        const imageEntry = imageIndex.get(base.toLowerCase())
+
+        if (!imageEntry) {
+          continue
+        }
+
+        try {
+          images.push({
+            source: base,
+            kind: mediaKindOf(base),
+            data: extractZipEntry(buffer, imageEntry).data,
+          })
+        } catch (error) {
+          console.warn(`跳过无法读取的媒体：${base}`, error)
+        }
+      }
+
       result.push({
         name: normalizeEntryPath(entry.name).split('/').pop() ?? entry.name,
         mtime,
         html,
+        images,
       })
     } catch (error) {
       console.warn(`跳过无法读取的条目：${entry.name}`, error)
@@ -196,6 +330,54 @@ function collectEntriesFromFolder(rootDir) {
 
   const result = []
   const pending = [scanRoot]
+
+  // 建立「图片文件名 -> 本地路径」索引
+  // 图片通常在 resources 目录；若选中的是 entries，则找上一级的 resources
+  const imageRoots = [rootDir]
+  const resourcesDir = path.join(rootDir, 'resources')
+  const siblingResources = path.join(rootDir, '..', 'resources')
+
+  if (fs.existsSync(resourcesDir)) {
+    imageRoots.push(resourcesDir)
+  }
+
+  if (fs.existsSync(siblingResources)) {
+    imageRoots.push(siblingResources)
+  }
+
+  const imageIndex = new Map()
+  const imageQueue = [...imageRoots]
+
+  while (imageQueue.length > 0) {
+    const dir = imageQueue.pop()
+
+    let items = []
+
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+
+    for (const item of items) {
+      const full = path.join(dir, item.name)
+
+      if (item.isDirectory()) {
+        imageQueue.push(full)
+        continue
+      }
+
+      if (!isMediaFile(item.name)) {
+        continue
+      }
+
+      const key = item.name.toLowerCase()
+
+      if (!imageIndex.has(key)) {
+        imageIndex.set(key, full)
+      }
+    }
+  }
 
   while (pending.length > 0) {
     const current = pending.pop()
@@ -228,7 +410,29 @@ function collectEntriesFromFolder(rootDir) {
           continue
         }
 
-        result.push({ name: item.name, mtime: stat.mtimeMs, html })
+        // 取出这篇日记引用到的媒体
+        const images = []
+
+        for (const src of extractMediaSrcs(html)) {
+          const base = imageBasename(src)
+          const filePath = imageIndex.get(base.toLowerCase())
+
+          if (!filePath) {
+            continue
+          }
+
+          try {
+            images.push({
+              source: base,
+              kind: mediaKindOf(base),
+              data: fs.readFileSync(filePath),
+            })
+          } catch (error) {
+            console.warn(`跳过无法读取的媒体：${base}`, error)
+          }
+        }
+
+        result.push({ name: item.name, mtime: stat.mtimeMs, html, images })
       } catch (error) {
         console.warn(`跳过无法读取的条目：${fullPath}`, error)
       }

@@ -159,6 +159,32 @@ declare global {
         success: boolean
       }>
 
+      // ===== 日记图片 =====
+
+      pickJournalImages(journalId: number): Promise<{
+        success: boolean
+        canceled?: boolean
+        images: {
+          id: number
+          journal_id: number
+          filename: string
+          kind: string
+        }[]
+      }>
+
+      removeJournalImage(
+        id: number,
+      ): Promise<{
+        success: boolean
+      }>
+
+      listAllJournalImages(): Promise<{
+        id: number
+        journal_id: number
+        filename: string
+        kind: string
+      }[]>
+
       // 导出为 Markdown
       exportMarkdown(): Promise<{
         success: boolean
@@ -201,6 +227,10 @@ declare global {
           name: string
           mtime: number
           html: string
+          media?: {
+            filename: string
+            kind: string
+          }[]
         }[]
         error?: string
       }>
@@ -212,6 +242,10 @@ declare global {
           content: string
           created_at: string
           updated_at: string
+          media?: {
+            filename: string
+            kind: string
+          }[]
         }[],
       ): Promise<{
         success: boolean

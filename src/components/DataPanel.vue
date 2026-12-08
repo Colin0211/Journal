@@ -132,11 +132,13 @@ const importAppleJournal = async (kind: 'zip' | 'folder') => {
 
   busy.value = true
   message.value = ''
+  setMessage('正在读取导出内容…')
 
   try {
     const picked = await window.electronAPI.pickAppleJournal(kind)
 
     if (picked.canceled) {
+      message.value = ''
       return
     }
 
@@ -152,14 +154,45 @@ const importAppleJournal = async (kind: 'zip' | 'folder') => {
       return
     }
 
+    let imageTotal = 0
+    let videoTotal = 0
+
     const parsed = rawEntries
-      .map((item) => parseAppleJournalEntry(item.html, item.name, item.mtime))
-      .filter((item): item is AppleJournalEntry => item !== null)
+      .map((item) => {
+        const entry = parseAppleJournalEntry(item.html, item.name, item.mtime)
+
+        if (!entry) {
+          return null
+        }
+
+        const media = item.media ?? []
+
+        for (const one of media) {
+          if (one.kind === 'video') {
+            videoTotal++
+          } else {
+            imageTotal++
+          }
+        }
+
+        return { ...entry, media }
+      })
+      .filter(
+        (
+          item,
+        ): item is AppleJournalEntry & {
+          media: { filename: string; kind: string }[]
+        } => item !== null,
+      )
 
     if (parsed.length === 0) {
       setMessage('找到了文件，但没能解析出任何手记内容', 'error')
       return
     }
+
+    setMessage(
+      `正在写入 ${parsed.length} 篇日记、${imageTotal} 张图片、${videoTotal} 个视频，请稍候…`,
+    )
 
     const result = await window.electronAPI.importEntries(
       parsed.map((item) => ({
@@ -167,6 +200,7 @@ const importAppleJournal = async (kind: 'zip' | 'folder') => {
         content: item.content,
         created_at: new Date(item.createdAt).toISOString(),
         updated_at: new Date(item.updatedAt).toISOString(),
+        media: item.media,
       })),
     )
 
@@ -176,7 +210,7 @@ const importAppleJournal = async (kind: 'zip' | 'folder') => {
     }
 
     setMessage(
-      `已从 Apple 手记导入 ${result.count ?? 0} 篇日记（共识别 ${parsed.length} 篇）`,
+      `已从 Apple 手记导入 ${result.count ?? 0} 篇日记（识别 ${parsed.length} 篇，图片 ${imageTotal} 张、视频 ${videoTotal} 个）`,
     )
     emit('imported')
   } catch (error) {
@@ -248,9 +282,9 @@ const importAppleJournal = async (kind: 'zip' | 'folder') => {
           <p class="data-desc">
             支持 iPhone「设置 › App › 手记 › 导出所有手记」得到的
             <code>AppleJournalEntries.zip</code>，或解压后的文件夹
-            （内含 <code>entries</code> 日记与 <code>resources</code> 媒体）。
-            日记的<strong>日期与标题取自文件名</strong>
-            （如 <code>2024-01-20_标题.html</code>），导入后<strong>追加</strong>到现有日记。
+            （内含 <code>Entries</code> 日记与 <code>Resources</code> 媒体）。
+            日记的<strong>日期与标题取自文件名</strong>，图片会一并导入
+            （HEIC 会自动转成 JPEG，图片多时首次导入会稍慢）。
           </p>
 
           <div class="data-actions">

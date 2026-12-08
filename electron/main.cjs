@@ -1,5 +1,18 @@
 // Electron 核心模块
-const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  protocol,
+  net,
+} = require('electron')
+
+// 把本地路径转成 file:// URL，用于自定义协议的图片转发
+const { pathToFileURL } = require('url')
+
+// HEIC 解码（Chromium 无法直接显示 HEIC，导入时转成 JPEG）
+const heicConvert = require('heic-convert')
 
 // SQLite 数据库模块
 const {
@@ -27,7 +40,11 @@ const {
   createCategory,
   renameCategory,
   deleteCategory,
-  setJournalCategory
+  setJournalCategory,
+  getJournalImages,
+  getAllJournalImages,
+  addJournalImage,
+  removeJournalImage
 } = require('./database.cjs')
 
 // Node.js 路径模块
@@ -41,6 +58,30 @@ const {
   collectEntriesFromZip,
   collectEntriesFromFolder,
 } = require('./apple-journal.cjs')
+
+// 自定义协议：让渲染进程可以安全地显示本地图片
+const IMAGE_SCHEME = 'journal-image'
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: IMAGE_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+    },
+  },
+])
+
+// 图片存放目录（userData/images）
+function getImagesDir() {
+  const dir = path.join(app.getPath('userData'), 'images')
+
+  fs.mkdirSync(dir, { recursive: true })
+
+  return dir
+}
 
 // 主窗口
 let mainWindow = null
@@ -143,11 +184,24 @@ ipcMain.handle('journal:restore', (_, id) => {
 
 // 永久删除日记
 ipcMain.handle('journal:permanentlyDelete', (_, id) => {
+  // 先取出图片文件名，删除成功后一并清理磁盘文件
+  const images = getJournalImages(id)
+
   const result = permanentlyDeleteJournal(id)
 
   // 永久删除后，清理已经没有任何日记使用的标签
   if (result.success) {
     cleanupUnusedTags()
+
+    const dir = getImagesDir()
+
+    for (const image of images) {
+      try {
+        fs.rmSync(path.join(dir, image.filename), { force: true })
+      } catch (error) {
+        console.warn('删除图片文件失败：', image.filename, error)
+      }
+    }
   }
 
   return result
@@ -420,6 +474,67 @@ ipcMain.handle('data:backupDatabase', async () => {
   return { success: true, file: result.filePath }
 })
 
+// 支持的视频扩展名
+const VIDEO_EXTENSIONS = new Set(['.mov', '.mp4', '.m4v', '.webm'])
+
+// 把一份媒体数据写入 images 目录，返回文件名与类型
+// HEIC/HEIF 转成 JPEG；视频原样保存
+async function saveMediaBuffer(sourceName, buffer) {
+  const dir = getImagesDir()
+  const sourceExt = path.extname(String(sourceName)).toLowerCase()
+
+  let data = buffer
+  let outExt = sourceExt || '.jpg'
+  let kind = 'image'
+
+  if (sourceExt === '.heic' || sourceExt === '.heif') {
+    const converted = await heicConvert({
+      buffer,
+      format: 'JPEG',
+      quality: 0.85,
+    })
+
+    data = Buffer.from(converted)
+    outExt = '.jpeg'
+  } else if (VIDEO_EXTENSIONS.has(sourceExt)) {
+    kind = 'video'
+  }
+
+  const filename = `${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}${outExt}`
+
+  fs.writeFileSync(path.join(dir, filename), data)
+
+  return { filename, kind }
+}
+
+// 把读取到的媒体写入 images 目录，返回 [{ filename, kind }]
+async function persistEntryImages(entries) {
+  const result = []
+
+  for (const entry of entries) {
+    const media = []
+
+    for (const item of entry.images ?? []) {
+      try {
+        media.push(await saveMediaBuffer(item.source, item.data))
+      } catch (error) {
+        console.warn('保存导入媒体失败：', item.source, error)
+      }
+    }
+
+    result.push({
+      name: entry.name,
+      mtime: entry.mtime,
+      html: entry.html,
+      media,
+    })
+  }
+
+  return result
+}
+
 // 选择并读取 Apple 手记导出内容
 ipcMain.handle('data:pickAppleJournal', async (_, kind) => {
   if (kind === 'folder') {
@@ -432,7 +547,9 @@ ipcMain.handle('data:pickAppleJournal', async (_, kind) => {
       return { success: false, canceled: true }
     }
 
-    const entries = collectEntriesFromFolder(picked.filePaths[0])
+    const entries = await persistEntryImages(
+      collectEntriesFromFolder(picked.filePaths[0]),
+    )
 
     return { success: true, entries }
   }
@@ -463,7 +580,12 @@ ipcMain.handle('data:pickAppleJournal', async (_, kind) => {
         }
       }
 
-      return { success: true, entries: collectEntriesFromZip(fs.readFileSync(filePath)) }
+      return {
+        success: true,
+        entries: await persistEntryImages(
+          collectEntriesFromZip(fs.readFileSync(filePath)),
+        ),
+      }
     }
 
     const stat = fs.statSync(filePath)
@@ -494,6 +616,95 @@ ipcMain.handle('data:importEntries', (_, list) => {
   return { success: true, count }
 })
 
+// ===== 日记图片 =====
+
+// 选择并导入图片到某篇日记
+ipcMain.handle('image:pick', async (_, journalId) => {
+  const picked = await dialog.showOpenDialog({
+    title: '选择图片或视频',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      {
+        name: '图片或视频',
+        extensions: [
+          'jpg',
+          'jpeg',
+          'png',
+          'gif',
+          'webp',
+          'bmp',
+          'avif',
+          'heic',
+          'heif',
+          'mov',
+          'mp4',
+          'm4v',
+          'webm',
+        ],
+      },
+      {
+        name: '图片',
+        extensions: [
+          'jpg',
+          'jpeg',
+          'png',
+          'gif',
+          'webp',
+          'bmp',
+          'avif',
+          'heic',
+          'heif',
+        ],
+      },
+      {
+        name: '视频',
+        extensions: ['mov', 'mp4', 'm4v', 'webm'],
+      },
+    ],
+  })
+
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { success: false, canceled: true, images: [] }
+  }
+
+  const images = []
+
+  for (const source of picked.filePaths) {
+    try {
+      const saved = await saveMediaBuffer(
+        path.basename(source),
+        fs.readFileSync(source),
+      )
+
+      images.push(addJournalImage(journalId, saved.filename, saved.kind))
+    } catch (error) {
+      console.warn('导入媒体失败：', source, error)
+    }
+  }
+
+  return { success: images.length > 0, images }
+})
+
+// 删除某张图片（同时删除磁盘文件）
+ipcMain.handle('image:remove', (_, id) => {
+  const result = removeJournalImage(id)
+
+  if (result.success && result.filename) {
+    try {
+      fs.rmSync(path.join(getImagesDir(), result.filename), { force: true })
+    } catch (error) {
+      console.warn('删除图片文件失败：', error)
+    }
+  }
+
+  return { success: result.success }
+})
+
+// 一次性获取所有日记图片
+ipcMain.handle('image:listAll', () => {
+  return getAllJournalImages()
+})
+
 // Electron 启动
 app.whenReady().then(() => {
 
@@ -506,6 +717,20 @@ app.whenReady().then(() => {
 
   // 清理没有任何日记使用的标签
   cleanupUnusedTags()
+
+  // 注册图片协议：journal-image://local/<filename>
+  protocol.handle(IMAGE_SCHEME, (request) => {
+    try {
+      const url = new URL(request.url)
+      const rawName = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      const filePath = path.join(getImagesDir(), path.basename(rawName))
+
+      return net.fetch(pathToFileURL(filePath).toString())
+    } catch (error) {
+      console.warn('读取图片失败：', error)
+      return new Response('Not found', { status: 404 })
+    }
+  })
 
   // 创建窗口
   createWindow()

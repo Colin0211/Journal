@@ -114,6 +114,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     )
   },
 
+  // ===== 日记图片 =====
+
+  pickJournalImages: (journalId) => {
+    return ipcRenderer.invoke('image:pick', journalId)
+  },
+
+  removeJournalImage: (id) => {
+    return ipcRenderer.invoke('image:remove', id)
+  },
+
+  listAllJournalImages: () => {
+    return ipcRenderer.invoke('image:listAll')
+  },
+
   // 导出为 Markdown
   exportMarkdown: () => {
     return ipcRenderer.invoke('data:exportMarkdown')

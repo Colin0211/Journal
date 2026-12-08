@@ -169,6 +169,16 @@ defineExpose({
         <div class="bubble-grid">
           <button v-for="entry in props.filteredEntries" :key="entry.id" class="bubble"
             :class="{ selected: selectedId === entry.id }" @click="emit('selectEntry', entry.id)">
+            <div v-if="entry.images.length" class="bubble-cover">
+              <img v-if="entry.images[0]?.kind !== 'video'" :src="entry.images[0]?.url ?? ''" alt=""
+                loading="lazy" />
+
+              <div v-else class="bubble-video">
+                <span class="play-badge">▶</span>
+                <span class="video-label">视频</span>
+              </div>
+            </div>
+
             <div class="bubble-top">
               <span class="bubble-date">{{ formatFullDate(entry.updatedAt) }}</span>
               <span v-if="entry.favorite" class="bubble-star">★</span>
@@ -394,6 +404,48 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.bubble-cover {
+  margin: -16px -18px 6px;
+  overflow: hidden;
+  border-radius: 15px 15px 0 0;
+}
+
+.bubble-cover img {
+  width: 100%;
+  height: 150px;
+  display: block;
+  object-fit: cover;
+}
+
+.bubble-video {
+  width: 100%;
+  height: 150px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: linear-gradient(135deg, #2b2740, #4a4368);
+}
+
+.play-badge {
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 14px;
+}
+
+.video-label {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10px;
 }
 
 .bubble-date {
